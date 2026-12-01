@@ -13,6 +13,58 @@ export function formatCampusDayMonth(value: string | Date) {
     .toUpperCase();
 }
 
+
+export function formatCampusDateOnly(value: Date) {
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    timeZone: CAMPUS_TIME_ZONE,
+  }).format(value);
+}
+
+export function formatCampusTimeOnly(value: Date) {
+  return formatCampusTime(value);
+}
+
+export function setCampusTime(dateValue: Date, hours: number, minutes: number) {
+  const dateParts = new Intl.DateTimeFormat('en-CA', {
+    day: '2-digit',
+    month: '2-digit',
+    timeZone: CAMPUS_TIME_ZONE,
+    year: 'numeric',
+  }).formatToParts(dateValue);
+  const year = getPart(dateParts, 'year');
+  const month = getPart(dateParts, 'month');
+  const day = getPart(dateParts, 'day');
+  const hour = String(hours).padStart(2, '0');
+  const minute = String(minutes).padStart(2, '0');
+
+  return new Date(`${year}-${month}-${day}T${hour}:${minute}:00${CAMPUS_UTC_OFFSET}`);
+}
+
+export function mergeCampusDateAndTime(dateValue: Date, timeValue: Date) {
+  const dateParts = new Intl.DateTimeFormat('en-CA', {
+    day: '2-digit',
+    month: '2-digit',
+    timeZone: CAMPUS_TIME_ZONE,
+    year: 'numeric',
+  }).formatToParts(dateValue);
+  const timeParts = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    hour12: false,
+    minute: '2-digit',
+    timeZone: CAMPUS_TIME_ZONE,
+  }).formatToParts(timeValue);
+  const year = getPart(dateParts, 'year');
+  const month = getPart(dateParts, 'month');
+  const day = getPart(dateParts, 'day');
+  const hour = getPart(timeParts, 'hour');
+  const minute = getPart(timeParts, 'minute');
+
+  return new Date(`${year}-${month}-${day}T${hour}:${minute}:00${CAMPUS_UTC_OFFSET}`);
+}
+
 export function formatCampusDateTimeLabel(value: Date) {
   const day = new Intl.DateTimeFormat('pt-BR', {
     day: '2-digit',
@@ -86,4 +138,13 @@ function getCampusDateParts(value: string | Date) {
 
 function toDate(value: string | Date) {
   return value instanceof Date ? value : new Date(value);
+}
+
+/**
+ * Parses API timestamps that may be returned either with an explicit timezone
+ * or as UTC without a trailing Z (the attendance endpoint format).
+ */
+export function parseCampusApiDateTime(value: string) {
+  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  return new Date(hasTimezone ? value : `${value}Z`);
 }

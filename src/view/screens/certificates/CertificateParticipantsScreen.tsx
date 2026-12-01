@@ -7,12 +7,13 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
+import { AppButton, AppEmptyState, AppFilterChip, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import {
   getEvent,
   getValidAuthSession,
@@ -22,11 +23,9 @@ import {
 } from '@/src/lib/api/campus';
 import type { CampusEvent, Participant } from '@/src/lib/api/schemas';
 import { clearAuthToken } from '@/src/lib/auth/token';
-
 import {
   CERTIFICATE_COLORS,
   CertificateInfoBanner,
-  CertificatePrimaryButton,
   CertificateScreenHeading,
   CertificateStatusPill,
   formatSubscriptionDate,
@@ -48,6 +47,7 @@ export default function CertificateParticipantsScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasLoadedParticipants, setHasLoadedParticipants] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
+  const [canEditCertificate, setCanEditCertificate] = useState(false);
   const [eventError, setEventError] = useState<string | null>(null);
   const [participantsError, setParticipantsError] = useState<string | null>(null);
 
@@ -98,16 +98,36 @@ export default function CertificateParticipantsScreen() {
     if (refreshing) setIsRefreshing(true);
     else setIsLoadingEvent(true);
     setEventError(null);
+    setCanEditCertificate(false);
 
     try {
       const session = await getValidAuthSession();
       if (session.payload.role !== 'professor' && session.payload.role !== 'admin') {
-        router.replace('/(tabs)/certificados' as never);
+        router.replace('/(tabs)/(main)/certificados' as never);
         return;
       }
 
       const eventData = await getEvent(eventId);
       setEvent(eventData);
+
+      // A configuração só pode ser alterada pelo proprietário do evento.
+      // Administradores podem consultar participantes, mas a API atual não
+      // permite que alterem eventos de outros usuários.
+      const currentUserId = Number(session.payload.sub);
+      const isEventOwner = Number.isSafeInteger(currentUserId) && eventData.user_id === currentUserId;
+      setCanEditCertificate(isEventOwner);
+
+      // Evita iniciar uma consulta que a API recusará para professores de outros eventos.
+      if (session.payload.role === 'professor' && !isEventOwner) {
+        setPermissionDenied(true);
+        setParticipantsError(
+          'Somente o professor responsável pelo evento ou um administrador pode consultar os participantes.',
+        );
+        setParticipants([]);
+        setHasLoadedParticipants(false);
+        return;
+      }
+
       await loadParticipants();
     } catch (loadError) {
       if (isAuthSessionError(loadError)) {
@@ -151,14 +171,6 @@ export default function CertificateParticipantsScreen() {
     });
   }, [filter, participants, search]);
 
-  if (isLoadingEvent && !event) {
-    return (
-      <SafeAreaView style={styles.loadingScreen}>
-        <ActivityIndicator color={CERTIFICATE_COLORS.primary} size="large" />
-      </SafeAreaView>
-    );
-  }
-
   const presentCount = participants.filter((participant) => participant.attended).length;
   const attendanceMode = event?.attendance_mode ?? 'none';
 
@@ -177,9 +189,16 @@ export default function CertificateParticipantsScreen() {
         showsVerticalScrollIndicator={false}>
         <CertificateScreenHeading
           title="Participantes"
-          subtitle={event ? `${event.name} · ${event.subscribers_count ?? participants.length} inscritos` : 'Consulte os alunos inscritos'}
+          subtitle={event ? event.name : 'Consulte os alunos inscritos'}
           onBack={() => router.back()}
         />
+
+        {isLoadingEvent && !event ? (
+          <View style={styles.loadingRow}>
+            <ActivityIndicator color={CERTIFICATE_COLORS.primary} size="small" />
+            <Text style={styles.loadingText}>Verificando acesso ao evento...</Text>
+          </View>
+        ) : null}
 
         {eventError ? (
           <CertificateInfoBanner title="Não foi possível carregar o evento" message={eventError} tone="error" />
@@ -187,16 +206,6 @@ export default function CertificateParticipantsScreen() {
 
         {event ? (
           <>
-            <View style={styles.eventSummary}>
-              <Text style={styles.eventName}>{event.name}</Text>
-              <View style={styles.eventSummaryMeta}>
-                <Text style={styles.eventMetaText}>{event.subscribers_count ?? participants.length} inscritos</Text>
-                {typeof event.workload_hours === 'number' ? (
-                  <Text style={styles.eventMetaText}>{event.workload_hours} horas</Text>
-                ) : null}
-              </View>
-            </View>
-
             {permissionDenied ? (
               <CertificateInfoBanner
                 title="Acesso restrito"
@@ -206,7 +215,7 @@ export default function CertificateParticipantsScreen() {
             ) : (
               <>
                 <View style={styles.searchBox}>
-                  <MaterialIcons name="search" size={20} color="#89919A" />
+                  <MaterialIcons name="search" size={iconSizes.lg} color={colors.text.muted} />
                   <TextInput
                     onChangeText={setSearch}
                     placeholder="Buscar por nome ou RA"
@@ -216,24 +225,30 @@ export default function CertificateParticipantsScreen() {
                   />
                   {search.length > 0 ? (
                     <Pressable accessibilityRole="button" accessibilityLabel="Limpar busca" onPress={() => setSearch('')}>
-                      <MaterialIcons name="close" size={18} color="#89919A" />
+                      <MaterialIcons name="close" size={iconSizes.lg} color={colors.text.muted} />
                     </Pressable>
                   ) : null}
                 </View>
 
                 <View style={styles.filterRow}>
-                  <FilterChip label="Todos" selected={filter === 'all'} onPress={() => setFilter('all')} />
-                  <FilterChip label="Presentes" selected={filter === 'present'} onPress={() => setFilter('present')} />
-                  <FilterChip label="Pendentes" selected={filter === 'pending'} onPress={() => setFilter('pending')} />
+                  <AppFilterChip label="Todos" selected={filter === 'all'} onPress={() => setFilter('all')} />
+                  <AppFilterChip label="Presentes" selected={filter === 'present'} onPress={() => setFilter('present')} />
+                  <AppFilterChip label="Pendentes" selected={filter === 'pending'} onPress={() => setFilter('pending')} />
                 </View>
 
                 {!isLoadingParticipants && hasLoadedParticipants ? (
-                  <View style={styles.countBanner}>
-                    <View>
-                      <Text style={styles.countBannerText}>{participants.length} participantes inscritos</Text>
-                      <Text style={styles.countBannerDetail}>{presentCount} presentes · {participants.length - presentCount} pendentes</Text>
-                    </View>
-                    <MaterialIcons name="groups" size={20} color="#7F6A1A" />
+                  <View style={styles.summaryLine}>
+                    <Text style={styles.summaryPrimary}>
+                      {participants.length} {participants.length === 1 ? 'inscrito' : 'inscritos'}
+                    </Text>
+                    <Text style={styles.summarySeparator}>·</Text>
+                    <Text style={styles.summaryText}>
+                      {presentCount} {presentCount === 1 ? 'presente' : 'presentes'}
+                    </Text>
+                    <Text style={styles.summarySeparator}>·</Text>
+                    <Text style={styles.summaryText}>
+                      {participants.length - presentCount} {participants.length - presentCount === 1 ? 'pendente' : 'pendentes'}
+                    </Text>
                   </View>
                 ) : null}
 
@@ -253,23 +268,20 @@ export default function CertificateParticipantsScreen() {
                 ) : null}
 
                 {!isLoadingParticipants && !participantsError && hasLoadedParticipants && filteredParticipants.length === 0 ? (
-                  <View style={styles.emptyCard}>
-                    <MaterialIcons name="person-search" size={27} color="#9298A0" />
-                    <Text style={styles.emptyTitle}>
-                      {search
-                        ? 'Nenhum resultado encontrado'
-                        : filter === 'present'
-                          ? 'Nenhum participante presente'
-                          : filter === 'pending'
-                            ? 'Nenhum participante pendente'
-                            : 'Nenhum aluno inscrito'}
-                    </Text>
-                    <Text style={styles.emptyDescription}>
-                      {search
-                        ? 'Tente pesquisar por outro nome ou RA.'
-                        : 'Os alunos inscritos neste evento aparecerão aqui.'}
-                    </Text>
-                  </View>
+                  <AppEmptyState
+                    icon={<MaterialIcons name="person-search" size={iconSizes.xxl} color={colors.text.muted} />}
+                    title={search
+                      ? 'Nenhum resultado encontrado'
+                      : filter === 'present'
+                        ? 'Nenhum participante presente'
+                        : filter === 'pending'
+                          ? 'Nenhum participante pendente'
+                          : 'Nenhum aluno inscrito'}
+                    description={search
+                      ? 'Tente pesquisar por outro nome ou RA.'
+                      : 'Os alunos inscritos neste evento aparecerão aqui.'}
+                    style={styles.emptyCard}
+                  />
                 ) : null}
 
                 {!participantsError
@@ -283,23 +295,31 @@ export default function CertificateParticipantsScreen() {
                   : null}
 
                 {hasLoadedParticipants ? (
-                  <CertificateInfoBanner
-                    title="Registro de presença"
-                    message={getAttendanceModeDescription(attendanceMode)}
-                    tone="info"
+                  <View style={styles.attendanceHint}>
+                    <MaterialIcons name="info-outline" size={iconSizes.sm} color="#7B8490" />
+                    <Text style={styles.attendanceHintText}>{getAttendanceModeDescription(attendanceMode)}</Text>
+                  </View>
+                ) : null}
+
+                {canEditCertificate ? (
+                  <AppButton
+                    label={event.has_certificate === true ? 'Configurar certificado' : 'Habilitar certificado'}
+                    variant="primary"
+                    size="md"
+                    fullWidth
+                    icon={<MaterialIcons name="arrow-forward" size={iconSizes.md} color={colors.text.primary} />}
+                    onPress={() => router.push({ pathname: '/certificados-editar', params: { eventId: String(event.id) } } as never)}
                   />
                 ) : null}
 
-                <CertificatePrimaryButton
-                  label={event.has_certificate === true ? 'Configurar certificado' : 'Habilitar certificado'}
-                  onPress={() => router.push({ pathname: '/certificados-configurar', params: { eventId: String(event.id) } } as never)}
-                  icon="arrow-forward"
-                />
-
                 {participantsError ? (
-                  <Pressable accessibilityRole="button" onPress={() => void loadParticipants()} style={styles.retryLink}>
-                    <Text style={styles.retryText}>Tentar carregar os participantes novamente</Text>
-                  </Pressable>
+                  <AppButton
+                    label="Tentar carregar os participantes novamente"
+                    variant="outline"
+                    size="md"
+                    onPress={() => void loadParticipants()}
+                    style={styles.retryLink}
+                  />
                 ) : null}
               </>
             )}
@@ -340,51 +360,25 @@ function ParticipantCard({
           tone={participant.attended ? 'success' : 'warning'}
         />
       </View>
-      <View style={styles.participantMeta}>
-        <Text style={styles.presenceDetail}>
-          {participant.checked_in_at
-            ? `Presença confirmada em ${formatSubscriptionDate(participant.checked_in_at)}`
-            : automaticPresence
-              ? 'Todos os inscritos são considerados presentes neste evento.'
-              : 'A presença ainda não foi confirmada.'}
-        </Text>
-      </View>
+      {participant.checked_in_at ? (
+        <View style={styles.participantMeta}>
+          <Text style={styles.presenceDetail}>
+            Presença confirmada em {formatSubscriptionDate(participant.checked_in_at)}
+          </Text>
+        </View>
+      ) : null}
     </View>
-  );
-}
-
-function FilterChip({
-  label,
-  selected,
-  onPress,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.filterChip,
-        selected && styles.filterChipSelected,
-        pressed && styles.filterChipPressed,
-      ]}>
-      <Text style={[styles.filterText, selected && styles.filterTextSelected]}>{label}</Text>
-    </Pressable>
   );
 }
 
 function getAttendanceModeDescription(mode: CampusEvent['attendance_mode']) {
   if (mode === 'professor') {
-    return 'O professor responsável registra a presença durante o evento, manualmente ou lendo o QR Code do aluno.';
+    return 'Presença registrada pelo professor durante o evento.';
   }
   if (mode === 'student') {
-    return 'Cada aluno confirma a própria presença usando o código ou QR Code apresentado pelo professor.';
+    return 'Presença confirmada pelo aluno usando código ou QR Code.';
   }
-  return 'Este evento não exige confirmação individual: todos os alunos inscritos são considerados presentes.';
+  return 'Presença automática: todos os inscritos contam como presentes.';
 }
 
 function readId(value: string | string[] | undefined) {
@@ -394,38 +388,31 @@ function readId(value: string | string[] | undefined) {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { backgroundColor: CERTIFICATE_COLORS.background, flex: 1 },
-  loadingScreen: { alignItems: 'center', backgroundColor: CERTIFICATE_COLORS.background, flex: 1, justifyContent: 'center' },
-  content: { paddingBottom: 36, paddingHorizontal: 18, paddingTop: 18 },
-  eventSummary: { backgroundColor: '#FFFFFF', borderColor: '#E5E7E9', borderRadius: 12, borderWidth: 1, marginBottom: 14, padding: 15 },
-  eventName: { color: '#343A40', fontSize: 15, fontWeight: '900', lineHeight: 20 },
-  eventSummaryMeta: { flexDirection: 'row', gap: 13, marginTop: 8 },
-  eventMetaText: { color: '#7B838C', fontSize: 11 },
-  searchBox: { alignItems: 'center', backgroundColor: '#FFFFFF', borderColor: '#E5E7E9', borderRadius: 10, borderWidth: 1, flexDirection: 'row', gap: 9, height: 48, paddingHorizontal: 13 },
-  searchInput: { color: '#343A40', flex: 1, fontSize: 13, height: '100%' },
-  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14, marginTop: 12 },
-  filterChip: { backgroundColor: '#FFFFFF', borderColor: '#E1E3E5', borderRadius: 18, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 9 },
-  filterChipSelected: { backgroundColor: CERTIFICATE_COLORS.primary, borderColor: CERTIFICATE_COLORS.primary },
-  filterChipPressed: { opacity: 0.75 },
-  filterText: { color: '#59616A', fontSize: 11, fontWeight: '700' },
-  filterTextSelected: { color: '#171717', fontWeight: '900' },
-  countBanner: { alignItems: 'center', backgroundColor: '#FFF5C7', borderRadius: 9, flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12, paddingHorizontal: 13, paddingVertical: 11 },
-  countBannerText: { color: '#5D511F', fontSize: 12, fontWeight: '900' },
-  countBannerDetail: { color: '#77672A', fontSize: 10, marginTop: 3 },
+  safeArea: {
+    ...appLayoutStyles.screen, flex: 1 },
+  content: {
+    ...appLayoutStyles.content, paddingBottom: 36 },
+  searchBox: { ...appSurfaceStyles.input, alignItems: 'center', flexDirection: 'row', gap: 9, height: 48, minHeight: 48, marginTop: 5 },
+  searchInput: { color: colors.text.heading, flex: 1, fontSize: 14, height: '100%' },
+  filterRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10, marginTop: 11 },
+  summaryLine: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 12, paddingHorizontal: 2 },
+  summaryPrimary: { color: colors.text.heading, fontSize: 11, fontWeight: '700' },
+  summaryText: { color: colors.text.muted, fontSize: 11 },
+  summarySeparator: { color: '#A4AAB1', fontSize: 12 },
   loadingRow: { alignItems: 'center', flexDirection: 'row', gap: 9, justifyContent: 'center', paddingVertical: 24 },
   loadingText: { color: '#727A84', fontSize: 12 },
-  participantCard: { backgroundColor: '#FFFFFF', borderColor: '#E5E7E9', borderRadius: 12, borderWidth: 1, marginBottom: 10, padding: 14 },
+  participantCard: { ...appSurfaceStyles.card, marginBottom: 10, padding: 14 },
   participantTop: { alignItems: 'center', flexDirection: 'row', gap: 11 },
   avatar: { alignItems: 'center', backgroundColor: CERTIFICATE_COLORS.primary, borderRadius: 20, height: 40, justifyContent: 'center', width: 40 },
-  avatarText: { color: '#171717', fontSize: 12, fontWeight: '900' },
+  avatarText: { color: colors.text.primary, fontSize: 12, fontWeight: '900' },
   identity: { flex: 1, gap: 4 },
-  participantName: { color: '#343A40', fontSize: 13, fontWeight: '900', lineHeight: 18 },
-  participantRa: { color: '#858C94', fontSize: 11 },
-  participantMeta: { borderTopColor: '#EEF0F1', borderTopWidth: 1, marginTop: 11, paddingTop: 9 },
+  participantName: { color: colors.text.heading, fontSize: 13, fontWeight: '600', lineHeight: 18 },
+  participantRa: { color: colors.text.muted, fontSize: 11 },
+  participantMeta: { borderTopColor: colors.border.default, borderTopWidth: 1, marginTop: 10, paddingTop: 8 },
   presenceDetail: { color: '#707982', fontSize: 11, lineHeight: 16 },
-  emptyCard: { alignItems: 'center', backgroundColor: '#FFFFFF', borderColor: '#E5E7E9', borderRadius: 12, borderWidth: 1, marginTop: 8, paddingHorizontal: 24, paddingVertical: 30 },
-  emptyTitle: { color: '#343A40', fontSize: 14, fontWeight: '900', marginTop: 10 },
-  emptyDescription: { color: '#858C94', fontSize: 12, lineHeight: 17, marginTop: 6, textAlign: 'center' },
-  retryLink: { alignSelf: 'center', padding: 13 },
+  attendanceHint: { alignItems: 'flex-start', flexDirection: 'row', gap: 7, marginBottom: 14, marginTop: 2, paddingHorizontal: 3 },
+  attendanceHintText: { color: colors.text.muted, flex: 1, fontSize: 11, lineHeight: 16 },
+  emptyCard: { ...appSurfaceStyles.card, marginTop: 8 },
+  retryLink: { alignSelf: 'center', marginTop: 8 },
   retryText: { color: '#6C5600', fontSize: 11, fontWeight: '800' },
 });

@@ -1,8 +1,12 @@
-import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useNavigation, useRouter } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
 import * as Animatable from 'react-native-animatable';
-import { Pressable, Text } from 'react-native';
+import {
+  Platform,
+  Pressable,
+} from 'react-native';
 
+import { AppText as Text } from '@/components/ui/app-text';
 import {
   AuthFeedbackModal,
   type AuthFeedbackModalState,
@@ -10,6 +14,7 @@ import {
   AuthPrimaryButton,
   AuthScreen,
   authTextStyles,
+  blurFocusedElementOnWeb,
   hideAuthFeedbackModal,
   initialAuthFeedbackModal,
 } from '@/components/ui/auth-form';
@@ -39,6 +44,8 @@ function getErrorMessage(error: unknown) {
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
+  const bypassBeforeRemoveRef = useRef(false);
   const [step, setStep] = useState<Step>('email');
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -51,6 +58,21 @@ export default function ForgotPasswordScreen() {
   const [lastSentAt, setLastSentAt] = useState<number | null>(null);
   const [resendNotice, setResendNotice] = useState<string | null>(null);
   const [modal, setModal] = useState<AuthFeedbackModalState>(initialAuthFeedbackModal);
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('beforeRemove', (event) => {
+      if (step !== 'code' || bypassBeforeRemoveRef.current) {
+        bypassBeforeRemoveRef.current = false;
+        return;
+      }
+
+      event.preventDefault();
+      setStep('email');
+      setCodeErrors({});
+    });
+
+    return unsubscribe;
+  }, [navigation, step]);
 
   function validateEmail() {
     // So trim, sem minusculas: o login e o cadastro tratam o e-mail do mesmo
@@ -80,6 +102,7 @@ export default function ForgotPasswordScreen() {
       setResendNotice(null);
       setStep('code');
     } catch (error) {
+      blurFocusedElementOnWeb();
       setModal({
         visible: true,
         type: 'error',
@@ -150,6 +173,7 @@ export default function ForgotPasswordScreen() {
         code: normalizedCode,
         new_password: password,
       });
+      blurFocusedElementOnWeb();
       setModal({
         visible: true,
         type: 'success',
@@ -157,6 +181,7 @@ export default function ForgotPasswordScreen() {
         message: 'Sua senha foi alterada. Entre com a nova senha.',
       });
     } catch (error) {
+      blurFocusedElementOnWeb();
       setModal({
         visible: true,
         type: 'error',
@@ -173,6 +198,7 @@ export default function ForgotPasswordScreen() {
     setModal(hideAuthFeedbackModal);
 
     if (succeeded) {
+      bypassBeforeRemoveRef.current = true;
       router.replace('/login' as never);
     }
   }
@@ -203,7 +229,7 @@ export default function ForgotPasswordScreen() {
       onBack={handleBack}
       footer={<AuthFeedbackModal modal={modal} onClose={closeModal} />}>
       {step === 'email' ? (
-        <Animatable.View key="email" animation="fadeInUp" duration={420} useNativeDriver>
+        <Animatable.View key="email" animation="fadeInUp" duration={420} useNativeDriver={Platform.OS !== 'web'}>
           <Text style={authTextStyles.title}>Esqueceu{'\n'}sua senha?</Text>
           <Text style={authTextStyles.description}>
             Insira o e-mail cadastrado. Vamos enviar um código para você criar uma nova senha.
@@ -236,7 +262,7 @@ export default function ForgotPasswordScreen() {
           />
         </Animatable.View>
       ) : (
-        <Animatable.View key="code" animation="fadeInUp" duration={420} useNativeDriver>
+        <Animatable.View key="code" animation="fadeInUp" duration={420} useNativeDriver={Platform.OS !== 'web'}>
           <Text style={authTextStyles.title}>Digite o{'\n'}código</Text>
           <Text style={authTextStyles.description}>
             Se <Text style={authTextStyles.descriptionEmphasis}>{email.trim()}</Text> estiver

@@ -6,12 +6,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
+import { AppButton, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { AppToast } from '@/components/ui/app-toast';
 import { QrCode } from '@/components/ui/qr-code';
 import { QrScannerModal } from '@/components/ui/qr-scanner-modal';
@@ -26,6 +27,7 @@ import {
   setParticipantAttendance,
 } from '@/src/lib/api/campus';
 import { clearAuthToken } from '@/src/lib/auth/token';
+import { formatCampusDateTimeLabel, parseCampusApiDateTime } from '@/src/lib/datetime/campusTime';
 import { useAppToast } from '@/src/view/hooks/useAppToast';
 
 // Tela do professor responsavel (ou admin): confirma a presenca dos inscritos.
@@ -39,8 +41,10 @@ export default function AttendanceManageScreen() {
   const [eventCode, setEventCode] = useState('');
   const [studentCode, setStudentCode] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [clockNow, setClockNow] = useState(Date.now());
 
   const handleError = useCallback(
     async (error: unknown, fallback: string) => {
@@ -56,6 +60,18 @@ export default function AttendanceManageScreen() {
   );
 
   const load = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    setEvent(null);
+    setParticipants([]);
+    setEventCode('');
+
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      setLoadError('Não foi possível identificar este evento. Volte à lista e tente novamente.');
+      setIsLoading(false);
+      return;
+    }
+
     try {
       const loadedEvent = await getEvent(id);
       const [loadedParticipants, loadedCode] = await Promise.all([
@@ -67,17 +83,30 @@ export default function AttendanceManageScreen() {
       setParticipants(loadedParticipants);
       setEventCode(loadedCode?.code ?? '');
     } catch (error) {
-      await handleError(error, 'Não foi possível carregar a lista de presença.');
+      if (isAuthSessionError(error)) {
+        await handleError(error, 'Não foi possível carregar a lista de presença.');
+        return;
+      }
+
+      setLoadError('Não foi possível carregar as informações de presença. Verifique sua conexão e tente novamente.');
     } finally {
       setIsLoading(false);
     }
   }, [handleError, id]);
 
   useEffect(() => {
-    if (Number.isFinite(id)) {
-      void load();
-    }
-  }, [id, load]);
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!event) return undefined;
+
+    const eventStartTime = new Date(event.event_datetime).getTime();
+    if (!Number.isFinite(eventStartTime) || eventStartTime <= clockNow) return undefined;
+
+    const timeout = setTimeout(() => setClockNow(Date.now()), eventStartTime - clockNow + 100);
+    return () => clearTimeout(timeout);
+  }, [clockNow, event]);
 
   const presentCount = useMemo(
     () => participants.filter((participant) => participant.attended).length,
@@ -125,29 +154,50 @@ export default function AttendanceManageScreen() {
   }
 
   const mode = event?.attendance_mode ?? 'none';
+  const eventHasStarted = Boolean(event && new Date(event.event_datetime).getTime() <= clockNow);
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <View style={styles.header}>
-        <Pressable
-          accessibilityLabel="Voltar"
-          accessibilityRole="button"
-          hitSlop={10}
-          onPress={() => router.back()}>
-          <MaterialIcons name="arrow-back" size={22} color="#111111" />
-        </Pressable>
-        <Text numberOfLines={1} style={styles.headerTitle}>
-          Presença{event ? ` · ${event.name}` : ''}
-        </Text>
-      </View>
+      <AppPageHeader
+        title="Controle de presença"
+        subtitle={event?.name ?? 'Gerencie as confirmações dos participantes'}
+        leading={(
+          <Pressable
+            accessibilityLabel="Voltar"
+            accessibilityRole="button"
+            hitSlop={10}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/(main)/calendario' as never))}
+            style={appSurfaceStyles.iconButton}>
+            <MaterialIcons name="arrow-back" size={iconSizes.lg} color={colors.text.primary} />
+          </Pressable>
+        )}
+        style={styles.header}
+      />
 
       {isLoading ? (
-        <ActivityIndicator color="#111111" style={styles.loading} />
+        <ActivityIndicator color={colors.text.primary} style={styles.loading} />
+      ) : loadError ? (
+        <View style={styles.loadErrorContent}>
+          <MaterialIcons name="cloud-off" size={iconSizes.display} color={colors.text.secondary} />
+          <Text style={styles.loadErrorTitle}>Não foi possível carregar a presença</Text>
+          <Text style={styles.loadErrorMessage}>{loadError}</Text>
+          <AppButton
+            label="Tentar novamente"
+            variant="primary"
+            fullWidth
+            onPress={() => void load()}
+            style={styles.retryButton}
+          />
+        </View>
       ) : (
         <ScrollView contentContainerStyle={styles.content}>
           <Text style={styles.summary}>
             {presentCount} de {participants.length} presentes
           </Text>
+
+          {mode === 'professor' && !eventHasStarted ? (
+            <Text style={styles.hint}>A confirmação manual ficará disponível a partir do início do evento.</Text>
+          ) : null}
 
           {mode === 'none' ? (
             <Text style={styles.hint}>
@@ -174,16 +224,19 @@ export default function AttendanceManageScreen() {
               <Text style={styles.hint}>
                 Marque os alunos na lista, leia o QR code do ingresso do aluno ou digite o código.
               </Text>
-              <Pressable
-                accessibilityRole="button"
+              <AppButton
+                label="Ler QR code do aluno"
+                variant="primary"
+                fullWidth
+                disabled={!eventHasStarted}
                 onPress={() => setIsScannerOpen(true)}
-                style={styles.confirmButton}>
-                <Text style={styles.confirmText}>Ler QR code do aluno</Text>
-              </Pressable>
+                style={styles.actionButton}
+              />
               <View style={styles.codeRow}>
                 <TextInput
                   autoCapitalize="none"
                   autoCorrect={false}
+                  editable={eventHasStarted}
                   onChangeText={setStudentCode}
                   onSubmitEditing={() => void confirmStudentCode()}
                   placeholder="Código do aluno"
@@ -191,12 +244,13 @@ export default function AttendanceManageScreen() {
                   style={styles.codeInput}
                   value={studentCode}
                 />
-                <Pressable
-                  accessibilityRole="button"
+                <AppButton
+                  label="Confirmar"
+                  variant="primary"
+                  disabled={!eventHasStarted}
                   onPress={() => void confirmStudentCode()}
-                  style={styles.confirmButton}>
-                  <Text style={styles.confirmText}>Confirmar</Text>
-                </Pressable>
+                  style={styles.inlineActionButton}
+                />
               </View>
             </View>
           ) : null}
@@ -208,20 +262,27 @@ export default function AttendanceManageScreen() {
               <Pressable
                 accessibilityRole={mode === 'professor' ? 'checkbox' : 'text'}
                 accessibilityState={{ checked: participant.attended }}
-                disabled={mode !== 'professor' || busyUserId === participant.user_id}
+                disabled={mode !== 'professor' || !eventHasStarted || busyUserId === participant.user_id}
                 key={participant.user_id}
                 onPress={() => void toggleAttendance(participant)}
                 style={styles.row}>
                 <MaterialIcons
                   color={participant.attended ? '#1E7B3A' : '#9B9EA5'}
                   name={participant.attended ? 'check-box' : 'check-box-outline-blank'}
-                  size={24}
+                  size={iconSizes.xl}
                 />
                 <View style={styles.rowText}>
                   <Text style={styles.rowName}>
                     {participant.name} {participant.last_name}
                   </Text>
                   {participant.ra ? <Text style={styles.rowMeta}>RA {participant.ra}</Text> : null}
+                  <Text style={styles.rowMeta}>
+                    {mode === 'none'
+                      ? 'Presença contabilizada automaticamente'
+                      : participant.checked_in_at
+                        ? `Presença confirmada em ${formatCampusDateTimeLabel(parseCampusApiDateTime(participant.checked_in_at))}`
+                        : 'Presença pendente'}
+                  </Text>
                 </View>
               </Pressable>
             ))
@@ -244,16 +305,40 @@ export default function AttendanceManageScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { backgroundColor: '#FAFAFA', flex: 1 },
-  header: { alignItems: 'center', flexDirection: 'row', gap: 12, padding: 16 },
-  headerTitle: { color: '#111111', flex: 1, fontSize: 18, fontWeight: '700' },
+  safeArea: {
+    ...appLayoutStyles.screen, flex: 1 },
+  header: { ...appLayoutStyles.content, paddingBottom: 0, paddingTop: 16, marginBottom: 8 },
+  actionButton: { alignSelf: 'stretch' },
+  inlineActionButton: { minWidth: 108 },
   loading: { marginTop: 40 },
-  content: { gap: 10, padding: 16, paddingBottom: 40 },
-  summary: { color: '#111111', fontSize: 16, fontWeight: '700' },
-  hint: { color: '#5F6670', fontSize: 13, lineHeight: 19 },
-  codeBox: { backgroundColor: '#FFFFFF', borderRadius: 8, gap: 10, padding: 14 },
+  loadErrorContent: {
+    ...appLayoutStyles.content,
+    alignItems: 'center',
+    flex: 1,
+    gap: 12,
+    justifyContent: 'center',
+    paddingBottom: 40,
+  },
+  loadErrorTitle: {
+    color: colors.text.primary,
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  loadErrorMessage: {
+    color: colors.text.secondary,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
+  retryButton: { alignSelf: 'stretch' },
+  content: {
+    ...appLayoutStyles.content, gap: 16, paddingBottom: 40 },
+  summary: { color: colors.text.primary, fontSize: 16, fontWeight: '700' },
+  hint: { color: colors.text.secondary, fontSize: 13, lineHeight: 19 },
+  codeBox: { ...appSurfaceStyles.card, gap: 10, padding: 16 },
   eventCode: {
-    color: '#111111',
+    color: colors.text.primary,
     fontSize: 34,
     fontWeight: '800',
     letterSpacing: 6,
@@ -261,31 +346,22 @@ const styles = StyleSheet.create({
   },
   codeRow: { flexDirection: 'row', gap: 8 },
   codeInput: {
-    backgroundColor: '#F3F3F4',
+    backgroundColor: colors.surface.subtle,
     borderRadius: 6,
-    color: '#111111',
+    color: colors.text.primary,
     flex: 1,
-    height: 44,
+    height: 48,
     paddingHorizontal: 12,
   },
-  confirmButton: {
-    alignItems: 'center',
-    backgroundColor: '#FFCC00',
-    borderRadius: 6,
-    justifyContent: 'center',
-    minHeight: 44,
-    paddingHorizontal: 14,
-  },
-  confirmText: { color: '#111111', fontWeight: '700' },
   row: {
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.neutral.white,
     borderRadius: 8,
     flexDirection: 'row',
     gap: 12,
     padding: 12,
   },
   rowText: { flex: 1 },
-  rowName: { color: '#111111', fontSize: 15, fontWeight: '600' },
-  rowMeta: { color: '#6F7782', fontSize: 12 },
+  rowName: { color: colors.text.primary, fontSize: 15, fontWeight: '600' },
+  rowMeta: { color: colors.text.secondary, fontSize: 12 },
 });

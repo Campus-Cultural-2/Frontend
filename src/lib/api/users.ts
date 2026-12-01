@@ -53,6 +53,17 @@ export async function updateUser(userId: number, payload: UserUpdateIn) {
   );
 }
 
+export async function updateUserStatus(userId: number, isActive: boolean) {
+  return request(
+    `/users/${userId}/status`,
+    {
+      body: JSON.stringify({ is_active: isActive }),
+      method: 'PATCH',
+    },
+    campusUserSchema,
+  );
+}
+
 export async function deleteUser(userId: number) {
   return request<void>(`/users/${userId}`, {
     method: 'DELETE',

@@ -1,20 +1,28 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as Animatable from 'react-native-animatable';
 import {
+  Platform,
   ActivityIndicator,
-  Alert,
+  Animated as NativeAnimated,
   FlatList,
   ListRenderItem,
+  PanResponder,
   Pressable,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { TabTransitionContext } from '@/components/navigation/tab-transition-context';
+import { AppText as Text } from '@/components/ui/app-text';
+import { AppToast } from '@/components/ui/app-toast';
+import { EventCapacitySummary } from '@/components/ui/event-capacity-summary';
+import { useAppToast } from '@/src/view/hooks/useAppToast';
+import { AppButton, AppEmptyState, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import {
   CampusEvent,
   isAuthSessionError,
@@ -26,11 +34,15 @@ import {
 import { formatCampusDayMonth } from '@/src/lib/datetime/campusTime';
 import { getEventImageUri } from '@/src/lib/events/eventImage';
 
+
 type EventViewMode = 'featured' | 'grid' | 'list';
 type EventViewIcon = 'view-agenda' | 'grid-view' | 'view-list';
+type EventPresentationRow = { key: string; events: CampusEvent[]; startIndex: number; isGridRow: boolean };
+const EVENT_VIEW_MODES: EventViewMode[] = ['featured', 'grid', 'list'];
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { showToast, toast } = useAppToast();
   const [events, setEvents] = useState<CampusEvent[]>([]);
   const [subscribedIds, setSubscribedIds] = useState<Set<number>>(() => new Set());
   const [pendingIds, setPendingIds] = useState<Set<number>>(() => new Set());
@@ -40,9 +52,18 @@ export default function HomeScreen() {
   const handleToggleSubscription = useCallback(
     async (eventId: number) => {
       const wasSubscribed = subscribedIds.has(eventId);
+      const targetEvent = events.find((event) => event.id === eventId);
+      if (!wasSubscribed && targetEvent && new Date(targetEvent.event_end_datetime).getTime() <= Date.now()) {
+        showToast({
+          message: 'As inscrições para este evento já foram encerradas.',
+          type: 'warning',
+        });
+        return;
+      }
 
       setPendingIds((current) => new Set(current).add(eventId));
       setSubscribedIds((current) => toggleId(current, eventId, !wasSubscribed));
+      setEvents((current) => adjustEventCounts(current, eventId, wasSubscribed ? -1 : 1));
 
       try {
         if (wasSubscribed) {
@@ -58,12 +79,13 @@ export default function HomeScreen() {
 
         // Rollback the optimistic change on failure.
         setSubscribedIds((current) => toggleId(current, eventId, wasSubscribed));
-        Alert.alert(
-          'Ops',
-          toggleError instanceof Error
+        setEvents((current) => adjustEventCounts(current, eventId, wasSubscribed ? 1 : -1));
+        showToast({
+          message: toggleError instanceof Error
             ? toggleError.message
             : 'Não foi possível atualizar sua inscrição.',
-        );
+          type: 'error',
+        });
       } finally {
         setPendingIds((current) => {
           const next = new Set(current);
@@ -72,20 +94,48 @@ export default function HomeScreen() {
         });
       }
     },
-    [router, subscribedIds],
+    [events, router, showToast, subscribedIds],
   );
 
-  const renderEvent = useCallback<ListRenderItem<CampusEvent>>(
-    ({ item, index }) => (
-      <EventCard
-        event={item}
-        index={index}
-        isPending={pendingIds.has(item.id)}
-        isSubscribed={subscribedIds.has(item.id)}
-        onToggleSubscription={handleToggleSubscription}
-        viewMode={viewMode}
-      />
-    ),
+  const presentationRows = useMemo<EventPresentationRow[]>(() => {
+    if (viewMode === 'grid') {
+      const rows: EventPresentationRow[] = [];
+      for (let index = 0; index < events.length; index += 2) {
+        const rowEvents = events.slice(index, index + 2);
+        rows.push({
+          key: `grid-${rowEvents.map((event) => event.id).join('-')}`,
+          events: rowEvents,
+          startIndex: index,
+          isGridRow: true,
+        });
+      }
+      return rows;
+    }
+
+    return events.map((event, index) => ({
+      key: `${viewMode}-${event.id}`,
+      events: [event],
+      startIndex: index,
+      isGridRow: false,
+    }));
+  }, [events, viewMode]);
+
+  const renderPresentationRow = useCallback<ListRenderItem<EventPresentationRow>>(
+    ({ item }) => {
+      const cards = item.events.map((event, offset) => (
+        <EventCard
+          key={event.id}
+          event={event}
+          index={item.startIndex + offset}
+          isPending={pendingIds.has(event.id)}
+          isSubscribed={subscribedIds.has(event.id)}
+          onToggleSubscription={handleToggleSubscription}
+          viewMode={viewMode}
+        />
+      ));
+
+      return item.isGridRow ? <View style={styles.gridRow}>{cards}</View> : cards[0] ?? null;
+    },
     [handleToggleSubscription, pendingIds, subscribedIds, viewMode],
   );
 
@@ -117,6 +167,12 @@ export default function HomeScreen() {
           if (isMounted) {
             setEvents([]);
             setSubscribedIds(new Set());
+            showToast({
+              message: homeError instanceof Error
+                ? homeError.message
+                : 'Não foi possível carregar os eventos. Tente novamente.',
+              type: 'error',
+            });
           }
         } finally {
           if (isMounted) {
@@ -130,28 +186,26 @@ export default function HomeScreen() {
       return () => {
         isMounted = false;
       };
-    }, [router]),
+    }, [router, showToast]),
   );
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <FlatList
-        key={`events-${viewMode}`}
         contentContainerStyle={[styles.content, viewMode === 'grid' ? styles.gridContent : null]}
-        data={events}
+        data={presentationRows}
         initialNumToRender={4}
-        keyExtractor={keyExtractor}
+        keyExtractor={(row) => row.key}
         ListEmptyComponent={!isLoading ? EmptyEvents : null}
         ListHeaderComponent={
           <HomeHeader isLoading={isLoading} viewMode={viewMode} onChangeViewMode={setViewMode} />
         }
         maxToRenderPerBatch={5}
-        numColumns={viewMode === 'grid' ? 2 : 1}
-        columnWrapperStyle={viewMode === 'grid' ? styles.gridRow : undefined}
-        renderItem={renderEvent}
+        renderItem={renderPresentationRow}
         showsVerticalScrollIndicator={false}
         windowSize={7}
       />
+      <AppToast visible={Boolean(toast)} message={toast?.message ?? ''} type={toast?.type} />
     </SafeAreaView>
   );
 }
@@ -167,51 +221,254 @@ function HomeHeader({
 }) {
   return (
     <>
-      <Animatable.Text
-        animation="fadeInDown"
-        duration={420}
-        style={styles.headerTitle}
-        useNativeDriver>
-        Eventos Culturais UTFPR
-      </Animatable.Text>
-
-      <View style={styles.viewModeContainer}>
-        <View accessibilityRole="radiogroup" style={styles.viewModeSelector}>
-          <ViewModeButton
-            accessibilityLabel="Cartões grandes"
-            icon="view-agenda"
-            isSelected={viewMode === 'featured'}
-            label="Destaques"
-            onPress={() => onChangeViewMode('featured')}
-          />
-          <ViewModeButton
-            accessibilityLabel="Grade com duas colunas"
-            icon="grid-view"
-            isSelected={viewMode === 'grid'}
-            label="Grade"
-            onPress={() => onChangeViewMode('grid')}
-          />
-          <ViewModeButton
-            accessibilityLabel="Lista compacta"
-            icon="view-list"
-            isSelected={viewMode === 'list'}
-            label="Lista"
-            onPress={() => onChangeViewMode('list')}
-          />
+      {/* Native FlatList can re-render its header when the presentation mode changes.
+          Keep the title static on native so its entrance animation never replays. */}
+      {Platform.OS === 'web' ? (
+        <Animatable.View animation="fadeInDown" duration={420} useNativeDriver={false}>
+          <AppPageHeader title="Eventos Culturais UTFPR" style={styles.homePageHeader} />
+        </Animatable.View>
+      ) : (
+        <View>
+          <AppPageHeader title="Eventos Culturais UTFPR" style={styles.homePageHeader} />
         </View>
-      </View>
+      )}
+
+      <ViewModeSelector viewMode={viewMode} onChangeViewMode={onChangeViewMode} />
 
       {isLoading ? (
         <Animatable.View
           animation="pulse"
           iterationCount="infinite"
           style={styles.loadingRow}
-          useNativeDriver>
-          <ActivityIndicator color="#111111" />
+          useNativeDriver={Platform.OS !== 'web'}>
+          <ActivityIndicator color={colors.text.primary} />
           <Text style={styles.loadingText}>Atualizando eventos...</Text>
         </Animatable.View>
       ) : null}
     </>
+  );
+}
+
+function ViewModeSelector({
+  viewMode,
+  onChangeViewMode,
+}: {
+  viewMode: EventViewMode;
+  onChangeViewMode: (mode: EventViewMode) => void;
+}) {
+  const selectorRef = useRef<View>(null);
+  const tabTransition = useContext(TabTransitionContext);
+  const setTabSwipeBlocked = tabTransition?.setTabSwipeBlocked;
+  const [selectorWidth, setSelectorWidth] = useState(0);
+  const indicatorX = useRef(new NativeAnimated.Value(0)).current;
+  const suppressPressRef = useRef(false);
+  const pointerRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    dragging: boolean;
+  } | null>(null);
+  const activeModeIndex = EVENT_VIEW_MODES.indexOf(viewMode);
+  const segmentWidth = Math.max(0, (selectorWidth - 16) / EVENT_VIEW_MODES.length);
+  const maxIndicatorX = Math.max(0, segmentWidth * (EVENT_VIEW_MODES.length - 1));
+
+  const onLayout = (event: { nativeEvent: { layout: { width: number } } }) => {
+    setSelectorWidth(event.nativeEvent.layout.width);
+  };
+
+  const animateIndicatorTo = useCallback((index: number) => {
+    NativeAnimated.spring(indicatorX, {
+      toValue: Math.max(0, Math.min(EVENT_VIEW_MODES.length - 1, index)) * segmentWidth,
+      damping: 19,
+      stiffness: 230,
+      mass: 0.72,
+      useNativeDriver: Platform.OS !== 'web',
+    }).start();
+  }, [indicatorX, segmentWidth]);
+
+  const panResponder = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_event, gesture) => (
+      Platform.OS !== 'web'
+      && Math.abs(gesture.dx) >= 14
+      && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2
+    ),
+    onPanResponderGrant: () => {
+      setTabSwipeBlocked?.(true);
+      suppressPressRef.current = true;
+      indicatorX.setValue(Math.max(0, Math.min(maxIndicatorX, activeModeIndex * segmentWidth)));
+    },
+    onPanResponderMove: (_event, gesture) => {
+      // Let the indicator follow the full drag distance so one continuous
+      // swipe can cross more than one view option.
+      const nextX = Math.max(0, Math.min(maxIndicatorX, activeModeIndex * segmentWidth + gesture.dx));
+      indicatorX.setValue(nextX);
+    },
+    onPanResponderRelease: (_event, gesture) => {
+      const targetPosition = activeModeIndex * segmentWidth + gesture.dx;
+      const nextIndex = Math.max(
+        0,
+        Math.min(EVENT_VIEW_MODES.length - 1, Math.round(targetPosition / Math.max(segmentWidth, 1))),
+      );
+      if (nextIndex !== activeModeIndex) {
+        onChangeViewMode(EVENT_VIEW_MODES[nextIndex]);
+      } else {
+        animateIndicatorTo(activeModeIndex);
+      }
+      setTabSwipeBlocked?.(false);
+      setTimeout(() => { suppressPressRef.current = false; }, 300);
+    },
+    onPanResponderTerminate: () => {
+      animateIndicatorTo(activeModeIndex);
+      setTabSwipeBlocked?.(false);
+      setTimeout(() => { suppressPressRef.current = false; }, 300);
+    },
+    onPanResponderTerminationRequest: () => false,
+  }), [activeModeIndex, animateIndicatorTo, indicatorX, maxIndicatorX, onChangeViewMode, segmentWidth, setTabSwipeBlocked]);
+
+  useEffect(() => {
+    if (segmentWidth <= 0) return;
+    const animation = NativeAnimated.spring(indicatorX, {
+      toValue: activeModeIndex * segmentWidth,
+      damping: 19,
+      stiffness: 230,
+      mass: 0.72,
+      useNativeDriver: Platform.OS !== 'web',
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [activeModeIndex, indicatorX, segmentWidth]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const element = selectorRef.current as unknown as HTMLElement | null;
+    if (!element) return;
+    const previousTouchAction = element.style.touchAction;
+    element.style.touchAction = 'pan-y';
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      setTabSwipeBlocked?.(true);
+      pointerRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        dragging: false,
+      };
+    };
+
+    const handlePointerMove = (event: PointerEvent) => {
+      const pointer = pointerRef.current;
+      if (!pointer || pointer.pointerId !== event.pointerId) return;
+      const dx = event.clientX - pointer.startX;
+      const dy = event.clientY - pointer.startY;
+      if (!pointer.dragging) {
+        if (Math.abs(dx) < 14 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
+        pointer.dragging = true;
+        suppressPressRef.current = true;
+      }
+      event.preventDefault();
+      const nextX = Math.max(0, Math.min(maxIndicatorX, activeModeIndex * segmentWidth + dx));
+      indicatorX.setValue(nextX);
+    };
+
+    const finishPointer = (event: PointerEvent) => {
+      const pointer = pointerRef.current;
+      if (!pointer || pointer.pointerId !== event.pointerId) return;
+      pointerRef.current = null;
+      if (!pointer.dragging) {
+        setTabSwipeBlocked?.(false);
+        suppressPressRef.current = false;
+        return;
+      }
+      const dx = event.clientX - pointer.startX;
+      const targetPosition = activeModeIndex * segmentWidth + dx;
+      const nextIndex = Math.max(
+        0,
+        Math.min(EVENT_VIEW_MODES.length - 1, Math.round(targetPosition / Math.max(segmentWidth, 1))),
+      );
+      if (nextIndex !== activeModeIndex) {
+        onChangeViewMode(EVENT_VIEW_MODES[nextIndex]);
+      } else {
+        animateIndicatorTo(activeModeIndex);
+      }
+      // Release the screen-level swipe guard as soon as this local drag ends.
+      setTabSwipeBlocked?.(false);
+      // Keep the press suppressed until the browser emits the synthetic click.
+      window.setTimeout(() => { suppressPressRef.current = false; }, 350);
+    };
+
+    const cancelPointer = (event: PointerEvent) => {
+      const pointer = pointerRef.current;
+      if (!pointer || pointer.pointerId !== event.pointerId) return;
+      pointerRef.current = null;
+      setTabSwipeBlocked?.(false);
+      animateIndicatorTo(activeModeIndex);
+      suppressPressRef.current = false;
+    };
+
+    element.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('pointermove', handlePointerMove, { passive: false });
+    document.addEventListener('pointerup', finishPointer);
+    document.addEventListener('pointercancel', cancelPointer);
+    return () => {
+      setTabSwipeBlocked?.(false);
+      element.style.touchAction = previousTouchAction;
+      element.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('pointermove', handlePointerMove);
+      document.removeEventListener('pointerup', finishPointer);
+      document.removeEventListener('pointercancel', cancelPointer);
+    };
+  }, [activeModeIndex, animateIndicatorTo, indicatorX, maxIndicatorX, onChangeViewMode, segmentWidth, setTabSwipeBlocked]);
+
+  const selectMode = (mode: EventViewMode) => {
+    if (suppressPressRef.current) return;
+    onChangeViewMode(mode);
+  };
+
+  return (
+    <View style={styles.viewModeContainer}>
+      <View
+        ref={selectorRef}
+        collapsable={false}
+        onLayout={onLayout}
+        accessibilityRole="radiogroup"
+        style={styles.viewModeSelector}
+        onTouchStart={() => setTabSwipeBlocked?.(true)}
+        onTouchEnd={() => setTabSwipeBlocked?.(false)}
+        onTouchCancel={() => setTabSwipeBlocked?.(false)}
+        {...panResponder.panHandlers}>
+        {segmentWidth > 0 ? (
+          <NativeAnimated.View
+            style={[
+              styles.viewModeIndicator,
+              { pointerEvents: 'none' },
+              { width: segmentWidth, transform: [{ translateX: indicatorX }] },
+            ]}
+          />
+        ) : null}
+        <ViewModeButton
+          accessibilityLabel="Cartões grandes"
+          icon="view-agenda"
+          isSelected={viewMode === 'featured'}
+          label="Destaques"
+          onPress={() => selectMode('featured')}
+        />
+        <ViewModeButton
+          accessibilityLabel="Grade com duas colunas"
+          icon="grid-view"
+          isSelected={viewMode === 'grid'}
+          label="Grade"
+          onPress={() => selectMode('grid')}
+        />
+        <ViewModeButton
+          accessibilityLabel="Lista compacta"
+          icon="view-list"
+          isSelected={viewMode === 'list'}
+          label="Lista"
+          onPress={() => selectMode('list')}
+        />
+      </View>
+    </View>
   );
 }
 
@@ -231,23 +488,29 @@ function ViewModeButton({
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel}
+      accessibilityHint="Você também pode deslizar para alternar a visualização"
       accessibilityRole="radio"
       accessibilityState={{ checked: isSelected }}
       onPress={onPress}
-      style={[styles.viewModeButton, isSelected ? styles.viewModeButtonSelected : null]}>
-      <MaterialIcons color={isSelected ? '#171717' : '#777777'} name={icon} size={17} />
-      <Text style={[styles.viewModeButtonText, isSelected ? styles.viewModeButtonTextSelected : null]}>
-        {label}
-      </Text>
+      style={styles.viewModeButtonPressable}>
+      <View style={styles.viewModeButton}>
+        <MaterialIcons color={isSelected ? colors.text.primary : '#777777'} name={icon} size={iconSizes.md} />
+        <Text style={[styles.viewModeButtonText, isSelected ? styles.viewModeButtonTextSelected : null]}>
+          {label}
+        </Text>
+      </View>
     </Pressable>
   );
 }
 
 function EmptyEvents() {
   return (
-    <Animatable.Text animation="fadeIn" duration={360} style={styles.emptyText} useNativeDriver>
-      Nenhum evento disponível no momento.
-    </Animatable.Text>
+    <AppEmptyState
+      title="Nenhum evento disponível"
+      description="Quando novos eventos forem publicados, eles aparecerão aqui."
+      icon={<MaterialIcons name="event-available" size={iconSizes.xl} color={colors.text.muted} />}
+      style={styles.emptyState}
+    />
   );
 }
 
@@ -267,6 +530,8 @@ function EventCard({
   viewMode: EventViewMode;
 }) {
   const imageUri = getEventImageUri(event.image);
+  const canShowSubscriptionAction =
+    isSubscribed || new Date(event.event_end_datetime).getTime() > Date.now();
 
   return (
     <Animatable.View
@@ -278,7 +543,7 @@ function EventCard({
         viewMode === 'grid' ? styles.gridCard : null,
         viewMode === 'list' ? styles.listCard : null,
       ]}
-      useNativeDriver>
+      useNativeDriver={Platform.OS !== 'web'}>
       <View
         style={[
           styles.eventVisual,
@@ -299,7 +564,7 @@ function EventCard({
             <View style={styles.stageLight} />
             <MaterialIcons
               name="mic"
-              size={viewMode === 'featured' ? 88 : 42}
+              size={viewMode === 'featured' ? iconSizes.hero : iconSizes.cardArt}
               color="#1A1A1A"
             />
           </>
@@ -325,40 +590,41 @@ function EventCard({
         <Text numberOfLines={2} style={styles.eventDescription}>
           {event.description}
         </Text>
-        <Animatable.View animation="fadeIn" delay={index * 90 + 180} useNativeDriver>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: isPending, selected: isSubscribed }}
-            disabled={isPending}
-            onPress={() => onToggleSubscription(event.id)}
-            style={[
-              styles.eventButton,
-              viewMode !== 'featured' ? styles.compactEventButton : null,
-              isSubscribed && styles.eventButtonSubscribed,
-              isPending && styles.eventButtonPending,
-            ]}>
-            {isPending ? (
-              <ActivityIndicator color="#111111" size="small" />
-            ) : (
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.eventButtonText,
-                  viewMode !== 'featured' ? styles.compactEventButtonText : null,
-                  isSubscribed && styles.eventButtonTextSubscribed,
-                ]}>
-                {isSubscribed ? 'Cancelar inscrição' : 'Inscrever-se'}
-              </Text>
-            )}
-          </Pressable>
-        </Animatable.View>
+        <EventCapacitySummary compact event={event} />
+        {canShowSubscriptionAction ? (
+          <Animatable.View animation="fadeIn" delay={index * 90 + 180} useNativeDriver={Platform.OS !== 'web'}>
+            <AppButton
+              label={isSubscribed ? 'Cancelar inscrição' : 'Inscrever-se'}
+              variant={isSubscribed ? 'secondary' : 'primary'}
+              size={viewMode === 'featured' ? 'lg' : 'md'}
+              fullWidth
+              loading={isPending}
+              disabled={isPending}
+              onPress={() => onToggleSubscription(event.id)}
+              style={styles.sharedEventButton}
+            />
+          </Animatable.View>
+        ) : null}
       </View>
     </Animatable.View>
   );
 }
 
-function keyExtractor(event: CampusEvent) {
-  return String(event.id);
+
+function adjustEventCounts(events: CampusEvent[], eventId: number, difference: number) {
+  return events.map((event) => {
+    if (event.id !== eventId) return event;
+    const subscribersCount = Math.max(0, (event.subscribers_count ?? 0) + difference);
+    const availableSpots = event.max_participants == null
+      ? null
+      : Math.max(event.max_participants - subscribersCount, 0);
+    return {
+      ...event,
+      subscribers_count: subscribersCount,
+      available_spots: availableSpots,
+      is_full: availableSpots === 0,
+    };
+  });
 }
 
 function toggleId(current: Set<number>, eventId: number, shouldContain: boolean) {
@@ -375,39 +641,48 @@ function toggleId(current: Set<number>, eventId: number, shouldContain: boolean)
 
 const styles = StyleSheet.create({
   safeArea: {
+    ...appLayoutStyles.screen,
     flex: 1,
-    backgroundColor: '#F7F7F8',
   },
   content: {
+    ...appLayoutStyles.content,
     gap: 18,
     paddingBottom: 108,
     paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingTop: 20,
   },
   gridContent: {
     gap: 12,
   },
   gridRow: {
+    alignItems: 'stretch',
+    flexDirection: 'row',
     gap: 12,
+    width: '100%',
   },
-  headerTitle: {
-    color: '#1E1E1E',
-    fontSize: 19,
-    fontWeight: '900',
-    paddingBottom: 12,
-    paddingTop: 10,
-    textAlign: 'center',
-  },
+  homePageHeader: { marginBottom: 16, paddingTop: 6 },
+  emptyState: { ...appSurfaceStyles.card, marginTop: 12 },
+  sharedEventButton: { marginTop: 12 },
   viewModeContainer: {
     marginBottom: 4,
   },
   viewModeSelector: {
+    position: 'relative',
     backgroundColor: '#EEEEF0',
     borderRadius: 8,
     flexDirection: 'row',
     gap: 4,
     padding: 4,
   },
+  viewModeIndicator: {
+    position: 'absolute',
+    left: 4,
+    top: 4,
+    bottom: 4,
+    borderRadius: 6,
+    backgroundColor: colors.neutral.white,
+  },
+  viewModeButtonPressable: { flex: 1, minWidth: 0, borderRadius: 6, zIndex: 1 },
   viewModeButton: {
     alignItems: 'center',
     borderRadius: 6,
@@ -415,25 +690,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 5,
     justifyContent: 'center',
-    minHeight: 38,
+    minHeight: 40,
     paddingHorizontal: 5,
-  },
-  viewModeButtonSelected: {
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#111111',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 2,
-    elevation: 1,
   },
   viewModeButtonText: {
     color: '#777777',
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '500',
   },
   viewModeButtonTextSelected: {
-    color: '#171717',
-    fontWeight: '900',
+    color: colors.text.primary,
+    fontWeight: '600',
   },
   loadingRow: {
     alignItems: 'center',
@@ -454,17 +721,15 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 7,
+    ...appSurfaceStyles.card,
+    borderRadius: 16,
     overflow: 'hidden',
-    shadowColor: '#111111',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.14,
-    shadowRadius: 8,
+    boxShadow: '0px 3px 8px rgba(17, 17, 17, 0.14)',
     elevation: 3,
   },
   gridCard: {
     flex: 1,
+    minWidth: 0,
   },
   listCard: {
     flexDirection: 'row',
@@ -478,14 +743,14 @@ const styles = StyleSheet.create({
   },
   authorAvatar: {
     alignItems: 'center',
-    backgroundColor: '#2F3338',
+    backgroundColor: colors.text.heading,
     borderRadius: 12,
     height: 24,
     justifyContent: 'center',
     width: 24,
   },
   authorName: {
-    color: '#2F3338',
+    color: colors.text.heading,
     fontSize: 10,
     fontWeight: '800',
   },
@@ -557,6 +822,8 @@ const styles = StyleSheet.create({
     paddingTop: 14,
   },
   gridCardBody: {
+    flex: 1,
+    minWidth: 0,
     paddingBottom: 11,
     paddingHorizontal: 10,
     paddingTop: 10,
@@ -570,29 +837,29 @@ const styles = StyleSheet.create({
   },
   meta: {
     color: '#686868',
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 11,
+    fontWeight: '700',
   },
   metaDate: {
     color: '#9A7A00',
     fontWeight: '900',
   },
   eventTitle: {
-    color: '#202124',
+    color: colors.text.heading,
     fontSize: 18,
     fontWeight: '900',
     lineHeight: 22,
     marginTop: 8,
   },
   compactEventTitle: {
-    fontSize: 15,
-    lineHeight: 19,
+    fontSize: 16,
+    lineHeight: 20,
   },
   eventDescription: {
     color: '#555A61',
-    fontSize: 12,
-    fontWeight: '600',
-    lineHeight: 18,
+    fontSize: 13,
+    fontWeight: '500',
+    lineHeight: 19,
     marginTop: 10,
   },
   compactEventButton: {
@@ -604,27 +871,27 @@ const styles = StyleSheet.create({
   },
   eventButton: {
     alignItems: 'center',
-    backgroundColor: '#FFCC00',
+    backgroundColor: colors.brand.primary,
     borderRadius: 3,
     height: 46,
     justifyContent: 'center',
     marginTop: 16,
   },
   eventButtonSubscribed: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#111111',
+    backgroundColor: colors.neutral.white,
+    borderColor: colors.text.primary,
     borderWidth: 1.5,
   },
   eventButtonPending: {
     opacity: 0.7,
   },
   eventButtonText: {
-    color: '#111111',
+    color: colors.text.primary,
     fontSize: 12,
     fontWeight: '900',
     textTransform: 'uppercase',
   },
   eventButtonTextSubscribed: {
-    color: '#111111',
+    color: colors.text.primary,
   },
 });
