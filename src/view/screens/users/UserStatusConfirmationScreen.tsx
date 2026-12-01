@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
@@ -11,8 +12,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text } from '@/components/ui/app-text';
 import { AppBadge, AppButton, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
-import { getUser, getValidAuthSession, isAuthSessionError, updateUser } from '@/src/lib/api/campus';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
+import { getUser, getValidAuthSession, isAuthSessionError, updateUserStatus } from '@/src/lib/api/campus';
 import type { CampusUser } from '@/src/lib/api/campus';
 import { clearAuthToken } from '@/src/lib/auth/token';
 
@@ -36,7 +37,17 @@ export default function UserStatusConfirmationScreen() {
         router.replace('/(tabs)/(main)' as never);
         return;
       }
-      setUser(await getUser(id));
+
+      const targetUser = await getUser(id);
+      const currentUserId = Number(session.payload.sub);
+      if (currentUserId === targetUser.id) {
+        throw new Error('Você não pode alterar o status da própria conta.');
+      }
+      if (targetUser.role === 'admin' && session.payload.role !== 'admin') {
+        throw new Error('Somente um administrador pode alterar o status de outra conta administrativa.');
+      }
+
+      setUser(targetUser);
     } catch (requestError) {
       if (isAuthSessionError(requestError)) {
         await clearAuthToken();
@@ -60,15 +71,7 @@ export default function UserStatusConfirmationScreen() {
     if (!user) return;
     setIsSaving(true);
     try {
-      await updateUser(user.id, {
-        birth_date: user.birth_date,
-        email: user.email,
-        is_active: !user.is_active,
-        last_name: user.last_name,
-        name: user.name,
-        ra: user.role === 'student' ? user.ra : null,
-        role: user.role,
-      });
+      await updateUserStatus(user.id, !user.is_active);
       router.replace('/(tabs)/(main)/gestao' as never);
     } catch (requestError) {
       if (isAuthSessionError(requestError)) {
@@ -88,7 +91,7 @@ export default function UserStatusConfirmationScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <View style={styles.content}>
+      <ScrollView style={styles.scrollView} contentContainerStyle={styles.content}>
         <AppPageHeader
           title="Alterar status"
           subtitle="Revise a ação antes de confirmar."
@@ -98,7 +101,7 @@ export default function UserStatusConfirmationScreen() {
               accessibilityLabel="Voltar para os detalhes"
               onPress={goBack}
               style={styles.backButton}>
-              <MaterialIcons name="arrow-back" size={20} color={colors.text.heading} />
+              <MaterialIcons name="arrow-back" size={iconSizes.lg} color={colors.text.heading} />
             </Pressable>
           )}
           style={styles.pageHeader}
@@ -111,7 +114,7 @@ export default function UserStatusConfirmationScreen() {
           <>
             <View style={styles.warningCard}>
               <View style={styles.warningHeading}>
-                <MaterialIcons name="warning-amber" size={19} color="#A85A00" />
+                <MaterialIcons name="warning-amber" size={iconSizes.md} color="#A85A00" />
                 <Text style={styles.warningTitle}>Ação administrativa</Text>
               </View>
               <Text style={styles.warningText}>
@@ -123,7 +126,7 @@ export default function UserStatusConfirmationScreen() {
 
             <View style={styles.confirmCard}>
               <View style={[styles.personIcon, willDeactivate ? styles.deactivateIcon : styles.activateIcon]}>
-                <MaterialIcons name={willDeactivate ? 'person-off' : 'person-add-alt-1'} size={28} color={willDeactivate ? '#C83B32' : colors.status.success} />
+                <MaterialIcons name={willDeactivate ? 'person-off' : 'person-add-alt-1'} size={iconSizes.xxl} color={willDeactivate ? '#C83B32' : colors.status.success} />
               </View>
 
               <Text style={styles.question}>
@@ -146,12 +149,12 @@ export default function UserStatusConfirmationScreen() {
                 fullWidth
                 loading={isSaving}
                 disabled={isSaving}
-                icon={!isSaving ? <MaterialIcons name="person-outline" size={17} color={willDeactivate ? colors.status.danger : colors.text.primary} /> : undefined}
+                icon={!isSaving ? <MaterialIcons name="person-outline" size={iconSizes.md} color={willDeactivate ? colors.status.danger : colors.text.primary} /> : undefined}
                 onPress={() => void confirmStatusChange()}
                 style={styles.confirmAction}
               />
 
-              <AppButton label="Cancelar" variant="outline" fullWidth disabled={isSaving} onPress={goBack} />
+              <AppButton label="Cancelar" variant="outline" size="lg" fullWidth disabled={isSaving} onPress={goBack} style={styles.cancelAction} />
             </View>
 
             <View style={styles.noteCard}>
@@ -164,16 +167,15 @@ export default function UserStatusConfirmationScreen() {
             </View>
           </>
         ) : null}
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    ...appLayoutStyles.screen, flex: 1 },
-  content: {
-    ...appLayoutStyles.content, flex: 1, paddingBottom: 28 },
+  safeArea: { ...appLayoutStyles.screen, flex: 1 },
+  scrollView: { flex: 1 },
+  content: { ...appLayoutStyles.content, flexGrow: 1, paddingBottom: 28 },
   pageHeader: { marginBottom: 16 },
   backButton: appSurfaceStyles.iconButton,
   loading: { marginTop: 40 },
@@ -190,6 +192,7 @@ const styles = StyleSheet.create({
   explanation: { color: colors.text.muted, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 8 },
   transitionBadge: { marginTop: 13, borderRadius: 12, paddingHorizontal: 9, paddingVertical: 5 },
   confirmAction: { marginTop: 18 },
+  cancelAction: { marginTop: 8 },
   noteCard: { ...appSurfaceStyles.card, padding: 14, marginTop: 14 },
   noteTitle: { color: colors.text.heading, fontSize: 11, fontWeight: '800' },
   noteText: { color: colors.text.muted, fontSize: 11, lineHeight: 16, marginTop: 5 },

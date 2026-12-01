@@ -10,14 +10,15 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
-import { AppBadge, AppButton, AppEmptyState, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { AppBadge, AppButton, AppEmptyState, AppFilterChip, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { UnsavedChangesDialog } from '@/components/ui/unsaved-changes-dialog';
 import {
   getCurrentUser,
@@ -28,7 +29,7 @@ import {
 import type { CampusUser } from '@/src/lib/api/campus';
 import { clearAuthToken } from '@/src/lib/auth/token';
 
-type RoleFilter = 'all' | 'student' | 'professor';
+type RoleFilter = 'all' | 'student' | 'professor' | 'admin';
 type StatusFilter = 'all' | 'active' | 'inactive';
 
 export default function UserListScreen() {
@@ -133,11 +134,13 @@ export default function UserListScreen() {
       const fullName =
         `${user.name} ${user.last_name}`.toLocaleLowerCase();
       const email = user.email.toLocaleLowerCase();
+      const ra = (user.ra ?? '').toLocaleLowerCase();
 
       const matchesSearch =
         normalizedSearch.length === 0 ||
         fullName.includes(normalizedSearch) ||
-        email.includes(normalizedSearch);
+        email.includes(normalizedSearch) ||
+        ra.includes(normalizedSearch);
 
       const matchesRole =
         roleFilter === 'all' || user.role === roleFilter;
@@ -162,31 +165,6 @@ export default function UserListScreen() {
       Alert.alert('Erro', 'Não foi possível encerrar a sessão.');
     }
   }, [router]);
-
-  const openStatusFilter = useCallback(() => {
-    Alert.alert(
-      'Filtrar por status',
-      'Quais usuários você deseja visualizar?',
-      [
-        {
-          text: 'Todos',
-          onPress: () => setStatusFilter('all'),
-        },
-        {
-          text: 'Ativos',
-          onPress: () => setStatusFilter('active'),
-        },
-        {
-          text: 'Inativos',
-          onPress: () => setStatusFilter('inactive'),
-        },
-        {
-          text: 'Cancelar',
-          style: 'cancel',
-        },
-      ],
-    );
-  }, []);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -238,7 +216,7 @@ export default function UserListScreen() {
                     ) : (
                       <MaterialIcons
                         name="person"
-                        size={25}
+                        size={iconSizes.xl}
                         color={colors.text.primary}
                       />
                     )}
@@ -275,7 +253,7 @@ export default function UserListScreen() {
                     variant="primary"
                     size="sm"
                     disabled={!currentUser}
-                    icon={<MaterialIcons name="person-outline" size={17} color={colors.text.primary} />}
+                    icon={<MaterialIcons name="person-outline" size={iconSizes.md} color={colors.text.primary} />}
                     style={styles.profileActionButton}
                     onPress={() => router.push('/(tabs)/(main)/perfil' as never)}
                   />
@@ -284,7 +262,7 @@ export default function UserListScreen() {
                     label="Sair"
                     variant="danger"
                     size="sm"
-                    icon={<MaterialIcons name="logout" size={17} color={colors.status.danger} />}
+                    icon={<MaterialIcons name="logout" size={iconSizes.md} color={colors.status.danger} />}
                     style={styles.signOutActionButton}
                     onPress={() => setIsSignOutDialogVisible(true)}
                   />
@@ -295,20 +273,20 @@ export default function UserListScreen() {
               <View style={styles.searchBox}>
                 <MaterialIcons
                   name="search"
-                  size={21}
+                  size={iconSizes.xl}
                   color="#8A8D94"
                 />
 
                 <TextInput
                   value={search}
                   onChangeText={setSearch}
-                  placeholder="Buscar nome ou e-mail"
+                  placeholder="Buscar nome, e-mail ou RA"
                   placeholderTextColor="#93979E"
                   style={styles.searchInput}
                   returnKeyType="search"
                   autoCapitalize="none"
                   autoCorrect={false}
-                  accessibilityLabel="Buscar usuários por nome ou e-mail"
+                  accessibilityLabel="Buscar usuários por nome, e-mail ou RA"
                 />
 
                 {search.length > 0 ? (
@@ -320,43 +298,30 @@ export default function UserListScreen() {
                   >
                     <MaterialIcons
                       name="close"
-                      size={19}
+                      size={iconSizes.lg}
                       color="#747982"
                     />
                   </Pressable>
                 ) : null}
               </View>
 
-              <View style={styles.filtersRow}>
-                <FilterChip
-                  label="Todos"
-                  selected={roleFilter === 'all'}
-                  onPress={() => setRoleFilter('all')}
-                />
+              <View style={styles.filterGroup}>
+                <Text style={styles.filterLabel}>Tipo de conta</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filtersRow}>
+                  <AppFilterChip label="Todos" selected={roleFilter === 'all'} onPress={() => setRoleFilter('all')} />
+                  <AppFilterChip label="Alunos" selected={roleFilter === 'student'} onPress={() => setRoleFilter('student')} />
+                  <AppFilterChip label="Professores" selected={roleFilter === 'professor'} onPress={() => setRoleFilter('professor')} />
+                  <AppFilterChip label="Administradores" selected={roleFilter === 'admin'} onPress={() => setRoleFilter('admin')} />
+                </ScrollView>
+              </View>
 
-                <FilterChip
-                  label="Aluno"
-                  selected={roleFilter === 'student'}
-                  onPress={() => setRoleFilter('student')}
-                />
-
-                <FilterChip
-                  label="Professor"
-                  selected={roleFilter === 'professor'}
-                  onPress={() => setRoleFilter('professor')}
-                />
-
-                <FilterChip
-                  label={
-                    statusFilter === 'all'
-                      ? 'Status'
-                      : statusFilter === 'active'
-                        ? 'Ativos'
-                        : 'Inativos'
-                  }
-                  selected={statusFilter !== 'all'}
-                  onPress={openStatusFilter}
-                />
+              <View style={[styles.filterGroup, styles.statusFilterGroup]}>
+                <Text style={styles.filterLabel}>Status</Text>
+                <View style={styles.filtersRow}>
+                  <AppFilterChip label="Todos" selected={statusFilter === 'all'} onPress={() => setStatusFilter('all')} />
+                  <AppFilterChip label="Ativos" selected={statusFilter === 'active'} onPress={() => setStatusFilter('active')} />
+                  <AppFilterChip label="Inativos" selected={statusFilter === 'inactive'} onPress={() => setStatusFilter('inactive')} />
+                </View>
               </View>
 
               <View style={styles.resultsRow}>
@@ -393,7 +358,7 @@ export default function UserListScreen() {
                 <View style={styles.errorCard}>
                   <MaterialIcons
                     name="error-outline"
-                    size={24}
+                    size={iconSizes.xl}
                     color={colors.status.danger}
                   />
 
@@ -443,7 +408,7 @@ export default function UserListScreen() {
               <AppEmptyState
                 title="Nenhum usuário encontrado"
                 description="Experimente mudar a pesquisa ou os filtros."
-                icon={<MaterialIcons name="person-search" size={28} color={colors.text.muted} />}
+                icon={<MaterialIcons name="person-search" size={iconSizes.xxl} color={colors.text.muted} />}
                 style={styles.emptyCard}
               />
             ) : null
@@ -461,37 +426,6 @@ export default function UserListScreen() {
         onDiscard={() => void handleSignOut()}
       />
     </SafeAreaView>
-  );
-}
-
-function FilterChip({
-  label,
-  selected,
-  onPress,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={[
-        styles.filterChip,
-        selected && styles.filterChipSelected,
-      ]}
-    >
-      <Text
-        style={[
-          styles.filterChipText,
-          selected && styles.filterChipTextSelected,
-        ]}
-      >
-        {label}
-      </Text>
-    </Pressable>
   );
 }
 
@@ -533,6 +467,10 @@ function UserCard({ user, onPress }: { user: CampusUser; onPress: () => void }) 
           {user.email}
         </Text>
 
+        {user.role === 'student' && user.ra ? (
+          <Text style={styles.userRa} numberOfLines={1}>RA {user.ra}</Text>
+        ) : null}
+
         <View style={styles.badgeRow}>
           <AppBadge variant="neutral">{roleLabel(user.role)}</AppBadge>
           <AppBadge variant={user.is_active ? 'success' : 'danger'}>
@@ -540,7 +478,7 @@ function UserCard({ user, onPress }: { user: CampusUser; onPress: () => void }) 
           </AppBadge>
         </View>
       </View>
-      <MaterialIcons name="chevron-right" size={21} color="#9B9EA5" />
+      <MaterialIcons name="chevron-right" size={iconSizes.xl} color="#9B9EA5" />
     </Pressable>
   );
 }
@@ -624,7 +562,7 @@ const styles = StyleSheet.create({
   },
   profileRole: {
     color: colors.text.muted,
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '700',
     marginTop: 2,
   },
@@ -688,35 +626,26 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 9,
     color: colors.text.heading,
-    fontSize: 12,
+    fontSize: 14,
+  },
+  filterGroup: {
+    marginTop: 13,
+    gap: 7,
+  },
+  statusFilterGroup: {
+    marginTop: 10,
+  },
+  filterLabel: {
+    color: colors.text.muted,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
   filtersRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 7,
-    marginTop: 12,
-  },
-  filterChip: {
-    minHeight: 30,
-    paddingHorizontal: 11,
-    borderRadius: 17,
-    backgroundColor: colors.neutral.white,
-    borderWidth: 1,
-    borderColor: '#E2E3E5',
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filterChipSelected: {
-    backgroundColor: colors.brand.primary,
-    borderColor: colors.brand.primary,
-  },
-  filterChipText: {
-    color: '#555A61',
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  filterChipTextSelected: {
-    color: colors.text.primary,
+    gap: 8,
+    paddingRight: 4,
   },
   resultsRow: {
     marginTop: 18,
@@ -786,6 +715,11 @@ const styles = StyleSheet.create({
     color: colors.text.muted,
     fontSize: 10,
   },
+  userRa: {
+    color: colors.text.muted,
+    fontSize: 10,
+    fontWeight: '600',
+  },
   badgeRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -801,7 +735,7 @@ const styles = StyleSheet.create({
   },
   roleBadgeText: {
     color: '#666B73',
-    fontSize: 8,
+    fontSize: 10,
     fontWeight: '700',
   },
   statusBadge: {
@@ -816,7 +750,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.status.dangerSoft,
   },
   statusText: {
-    fontSize: 8,
+    fontSize: 10,
     fontWeight: '800',
   },
   statusActiveText: {

@@ -28,6 +28,7 @@ export default function TabsLayout() {
   const [role, setRole] = useState<UserRole | null>(null);
   const [dragPreviewIndex, setDragPreviewIndex] = useState(-1);
   const suppressTabClickRef = useRef(false);
+  const tabSwipeBlockedRef = useRef(false);
   const [tabTransition, setTabTransition] = useState<{ direction: -1 | 1; version: number }>({ direction: 1, version: 0 });
   const previousTabIndex = useRef(-1);
 
@@ -84,6 +85,12 @@ export default function TabsLayout() {
     runWithUnsavedChangesGuard(() => router.navigate(href as never));
   }, [router, tabNames]);
 
+  const setTabSwipeBlocked = useCallback((blocked: boolean) => {
+    tabSwipeBlockedRef.current = blocked;
+  }, []);
+
+  const isTabSwipeBlocked = useCallback(() => tabSwipeBlockedRef.current, []);
+
   const onSwipeTab = useCallback((direction: -1 | 1) => {
     const nextIndex = activeTabIndex + direction;
     if (activeTabIndex < 0 || nextIndex < 0 || nextIndex >= tabNames.length) return;
@@ -94,7 +101,9 @@ export default function TabsLayout() {
     direction: tabTransition.direction,
     version: tabTransition.version,
     onSwipeTab,
-  }), [onSwipeTab, tabTransition.direction, tabTransition.version]);
+    setTabSwipeBlocked,
+    isTabSwipeBlocked,
+  }), [isTabSwipeBlocked, onSwipeTab, setTabSwipeBlocked, tabTransition.direction, tabTransition.version]);
 
   useEffect(() => {
     const previousIndex = previousTabIndex.current;
@@ -188,9 +197,13 @@ export default function TabsLayout() {
 }
 
 function getActiveTabIndex(pathname: string, tabs: MainTabName[]) {
-  const normalizedPath = pathname.replace(/\/index$/, '') || '/';
+  const normalizedPath = pathname.replace(/\/index$/, '').replace(/\/+$/, '') || '/';
   if (normalizedPath === '/' || normalizedPath.endsWith('/(main)')) return tabs.indexOf('index');
-  const match = tabs.find((name) => name !== 'index' && (normalizedPath === `/${name}` || normalizedPath.endsWith(`/${name}`)));
+
+  // Nested screens belong to their parent tab as well, for example
+  // /gestao/detalhes/123 and /gestao/status/123 must keep Gestão selected.
+  const pathSegments = normalizedPath.split('/').filter(Boolean);
+  const match = tabs.find((name) => name !== 'index' && pathSegments.includes(name));
   return match ? tabs.indexOf(match) : -1;
 }
 

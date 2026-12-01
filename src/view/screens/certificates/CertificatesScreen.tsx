@@ -13,7 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
 import { AppButton, AppCard, AppEmptyState, AppFilterChip, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import {
   getValidAuthSession,
   isAuthSessionError,
@@ -31,6 +31,7 @@ import {
   CertificateStatusPill,
   getPersonInitials,
 } from './CertificateUi';
+import { CertificatePreview } from './CertificatePreview';
 
 type StudentFilter = 'all' | 'available' | 'pending';
 
@@ -74,7 +75,12 @@ export default function CertificatesScreen() {
         (left, right) =>
           new Date(left.event_datetime).getTime() - new Date(right.event_datetime).getTime(),
       );
-      setEvents(apiEvents);
+      // Professores visualizam somente os próprios eventos neste painel.
+      // Administradores continuam com a visão global fornecida pela API.
+      const visibleEvents = session.payload.role === 'professor'
+        ? apiEvents.filter((event) => event.user_id === authenticatedUserId)
+        : apiEvents;
+      setEvents(visibleEvents);
     } catch (loadError) {
       if (isAuthSessionError(loadError)) {
         await clearAuthToken();
@@ -139,7 +145,7 @@ export default function CertificatesScreen() {
           <AppPageHeader title="Meus certificados" subtitle="Comprovantes de participação e certificados" />
 
           <View style={styles.searchBox}>
-            <MaterialIcons name="search" size={20} color="#8B9199" />
+            <MaterialIcons name="search" size={iconSizes.lg} color="#8B9199" />
             <TextInput
               onChangeText={setStudentSearch}
               placeholder="Buscar certificado"
@@ -191,10 +197,12 @@ export default function CertificatesScreen() {
 
   const certificateEvents = events.filter((event) => event.has_certificate === true);
   const configuredCertificateEventCount = certificateEvents.length;
-  const certificateRegistrations = certificateEvents.reduce(
-    (total, event) => total + (typeof event.subscribers_count === 'number' ? event.subscribers_count : 0),
-    0,
+  const certificateRegistrationsKnown = certificateEvents.every(
+    (event) => typeof event.subscribers_count === 'number',
   );
+  const certificateRegistrations = certificateRegistrationsKnown
+    ? String(certificateEvents.reduce((total, event) => total + (event.subscribers_count ?? 0), 0))
+    : '—';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -212,12 +220,9 @@ export default function CertificatesScreen() {
         <AppPageHeader title="Certificados por evento" subtitle="Comprovantes de participação e certificados" />
 
         <View style={styles.metricsRow}>
-          <MetricCard value={String(configuredCertificateEventCount)} label="eventos com certificado" />
-          <MetricCard value={String(certificateRegistrations)} label="inscrições nesses eventos" />
+          <MetricCard value={String(configuredCertificateEventCount)} label="eventos configurados" />
+          <MetricCard value={certificateRegistrations} label="inscrições nos eventos" />
         </View>
-        <Text style={styles.emissionNote}>
-          A emissão e o download dos certificados ainda não estão disponíveis.
-        </Text>
 
         <CertificateSectionTitle
           title="Eventos cadastrados"
@@ -250,11 +255,12 @@ export default function CertificatesScreen() {
               : currentUserId !== null && typeof event.user_id === 'number'
                 ? currentUserId === event.user_id
                 : null}
+            canEditCertificate={currentUserId !== null && typeof event.user_id === 'number' && currentUserId === event.user_id}
             onManage={() =>
               router.push({ pathname: '/certificados-participantes', params: { eventId: String(event.id) } } as never)
             }
             onConfigure={() =>
-              router.push({ pathname: '/certificados-configurar', params: { eventId: String(event.id) } } as never)
+              router.push({ pathname: '/certificados-editar', params: { eventId: String(event.id) } } as never)
             }
           />
         ))}
@@ -263,12 +269,11 @@ export default function CertificatesScreen() {
   );
 }
 
-function MetricCard({ value, label, helper }: { value: string; label: string; helper?: string }) {
+function MetricCard({ value, label }: { value: string; label: string }) {
   return (
     <AppCard padding={14} style={styles.metricCard}>
       <Text style={styles.metricValue}>{value}</Text>
       <Text style={styles.metricLabel}>{label}</Text>
-      {helper ? <Text style={styles.metricHelper}>{helper}</Text> : null}
     </AppCard>
   );
 }
@@ -276,11 +281,13 @@ function MetricCard({ value, label, helper }: { value: string; label: string; he
 function TeacherEventCard({
   event,
   canViewParticipants,
+  canEditCertificate,
   onManage,
   onConfigure,
 }: {
   event: CampusEvent;
   canViewParticipants: boolean | null;
+  canEditCertificate: boolean;
   onManage: () => void;
   onConfigure: () => void;
 }) {
@@ -370,13 +377,23 @@ function TeacherEventCard({
         ) : null}
         <View style={styles.expandHintRow}>
           <Text style={styles.expandHint}>{expanded ? 'Ocultar participantes' : 'Ver participantes'}</Text>
-          <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={22} color="#616873" />
+          <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={iconSizes.xl} color="#616873" />
         </View>
       </Pressable>
 
       {expanded ? (
         <View style={styles.expandedPanel}>
           <View style={styles.panelDivider} />
+          <CertificatePreview
+            eventName={event.name}
+            eventDate={event.event_datetime}
+            workloadHours={event.workload_hours}
+            hoursGroup={event.hours_group}
+            onEdit={canEditCertificate ? onConfigure : undefined}
+          />
+          {!canEditCertificate ? (
+            <Text style={styles.readOnlyCertificateNote}>Somente o responsável pelo evento pode editar as informações do certificado.</Text>
+          ) : null}
           <CertificateSectionTitle
             title="Participantes inscritos"
             subtitle={hasLoadedParticipants ? `${participants.length} alunos` : `${participantCount ?? 0} inscrições registradas`}
@@ -416,17 +433,21 @@ function TeacherEventCard({
                 variant="primary"
                 size="sm"
                 equalWidth
-                icon={<MaterialIcons name="groups" size={15} color={colors.text.primary} />}
+                style={styles.eventActionButton}
+                icon={<MaterialIcons name="groups" size={iconSizes.sm} color={colors.text.primary} />}
                 onPress={onManage}
               />
-              <AppButton
-                label={event.has_certificate === true ? 'Configurar' : 'Habilitar'}
-                variant="outline"
-                size="sm"
-                equalWidth
-                icon={<MaterialIcons name="card-membership" size={15} color={colors.text.heading} />}
-                onPress={onConfigure}
-              />
+              {canEditCertificate ? (
+                <AppButton
+                  label={event.has_certificate === true ? 'Editar certificado' : 'Habilitar'}
+                  variant="outline"
+                  size="sm"
+                  equalWidth
+                  style={styles.eventActionButton}
+                  icon={<MaterialIcons name="edit" size={iconSizes.sm} color={colors.text.heading} />}
+                  onPress={onConfigure}
+                />
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -459,7 +480,7 @@ function StudentCertificateCard({ event, onPress }: { event: CampusEvent; onPres
       style={({ pressed }) => [styles.studentCard, pressed && styles.pressed]}>
       <View style={styles.studentCardTop}>
         <View style={styles.studentCardIcon}>
-          <MaterialIcons name="workspace-premium" size={19} color={colors.text.primary} />
+          <MaterialIcons name="workspace-premium" size={iconSizes.md} color={colors.text.primary} />
         </View>
         <CertificateStatusPill label="Pendente" tone="warning" />
       </View>
@@ -472,7 +493,7 @@ function StudentCertificateCard({ event, onPress }: { event: CampusEvent; onPres
         <Text style={styles.studentDate}>{formatEventDate(event.event_datetime)}</Text>
         <View style={styles.studentCardLinkRow}>
           <Text style={styles.studentCardLink}>Ver detalhes</Text>
-          <MaterialIcons name="arrow-forward" size={15} color={colors.text.primary} />
+          <MaterialIcons name="arrow-forward" size={iconSizes.sm} color={colors.text.primary} />
         </View>
       </View>
     </Pressable>
@@ -486,7 +507,7 @@ function FilterChip({ label, selected, onPress }: { label: string; selected: boo
 function MetaItem({ icon, label }: { icon: keyof typeof MaterialIcons.glyphMap; label: string }) {
   return (
     <View style={styles.eventMetaItem}>
-      <MaterialIcons name={icon} size={14} color={colors.text.muted} />
+      <MaterialIcons name={icon} size={iconSizes.xs} color={colors.text.muted} />
       <Text numberOfLines={1} style={styles.eventMetaText}>{label}</Text>
     </View>
   );
@@ -495,7 +516,7 @@ function MetaItem({ icon, label }: { icon: keyof typeof MaterialIcons.glyphMap; 
 function ErrorNotice({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <View style={styles.errorNotice}>
-      <MaterialIcons name="error-outline" size={21} color={colors.status.danger} />
+      <MaterialIcons name="error-outline" size={iconSizes.xl} color={colors.status.danger} />
       <Text style={styles.errorText}>{message}</Text>
       <AppButton label="Tentar novamente" variant="outline" size="md" onPress={onRetry} style={styles.retryButton} />
     </View>
@@ -505,7 +526,7 @@ function ErrorNotice({ message, onRetry }: { message: string; onRetry: () => voi
 function EmptyState({ icon, title, message }: { icon: keyof typeof MaterialIcons.glyphMap; title: string; message: string }) {
   return (
     <AppEmptyState
-      icon={<MaterialIcons name={icon} size={23} color={colors.text.muted} />}
+      icon={<MaterialIcons name={icon} size={iconSizes.xl} color={colors.text.muted} />}
       title={title}
       description={message}
       style={styles.emptyState}
@@ -539,11 +560,9 @@ const styles = StyleSheet.create({
   loadingText: { color: CERTIFICATE_COLORS.muted, fontSize: 12 },
   content: { ...appLayoutStyles.content, paddingBottom: 40 },
   metricsRow: { flexDirection: 'row', gap: 12, marginBottom: 10, marginTop: 8 },
-  metricCard: { ...appSurfaceStyles.card, flex: 1, minHeight: 82, padding: 14 },
-  metricValue: { color: colors.text.heading, fontSize: 22, fontWeight: '700' },
-  metricLabel: { color: colors.text.secondary, fontSize: 11, lineHeight: 16, marginTop: 4 },
-  metricHelper: { color: colors.text.muted, fontSize: 11, marginTop: 3 },
-  emissionNote: { color: colors.text.muted, fontSize: 11, lineHeight: 16, marginBottom: 18 },
+  metricCard: { ...appSurfaceStyles.card, flex: 1, minHeight: 82, minWidth: 0, padding: 11 },
+  metricValue: { color: colors.text.heading, fontSize: 19, fontWeight: '700' },
+  metricLabel: { color: colors.text.secondary, fontSize: 10, lineHeight: 14, marginTop: 4 },
   eventCard: { ...appSurfaceStyles.card, marginBottom: 12, overflow: 'hidden' },
   eventCardHeader: { paddingHorizontal: 16, paddingTop: 15, paddingBottom: 13 },
   eventTopRow: { alignItems: 'flex-start', flexDirection: 'row', gap: 10, justifyContent: 'space-between' },
@@ -566,13 +585,15 @@ const styles = StyleSheet.create({
   inlineLoading: { alignItems: 'center', flexDirection: 'row', gap: 8, paddingVertical: 14 },
   inlineLoadingText: { color: colors.text.secondary, fontSize: 11 },
   noSubscribers: { color: colors.text.muted, fontSize: 12, paddingVertical: 12 },
+  readOnlyCertificateNote: { color: colors.text.muted, fontSize: 11, lineHeight: 15, marginBottom: 12, marginTop: 7 },
   subscriberPreview: { alignItems: 'center', borderBottomColor: colors.border.default, borderBottomWidth: 1, flexDirection: 'row', gap: 10, paddingVertical: 10 },
   avatar: { alignItems: 'center', backgroundColor: colors.brand.primary, borderRadius: 18, height: 36, justifyContent: 'center', width: 36 },
   avatarText: { color: colors.text.primary, fontSize: 11, fontWeight: '700' },
   subscriberIdentity: { flex: 1, gap: 3 },
   subscriberName: { color: colors.text.heading, fontSize: 12, fontWeight: '600' },
   subscriberRa: { color: colors.text.muted, fontSize: 11 },
-  eventActions: { flexDirection: 'row', flexWrap: 'nowrap', gap: 8, marginTop: 16 },
+  eventActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 16 },
+  eventActionButton: { minWidth: 128 },
   pressed: { opacity: 0.82 },
   errorNotice: { alignItems: 'center', backgroundColor: colors.status.warningSoft, borderColor: colors.border.default, borderRadius: 12, borderWidth: 1, marginBottom: 14, padding: 16 },
   errorText: { color: colors.status.warning, fontSize: 11, lineHeight: 16, marginTop: 8, textAlign: 'center' },

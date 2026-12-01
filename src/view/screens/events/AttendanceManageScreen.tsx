@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
 import { AppButton, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { AppToast } from '@/components/ui/app-toast';
 import { QrCode } from '@/components/ui/qr-code';
 import { QrScannerModal } from '@/components/ui/qr-scanner-modal';
@@ -27,6 +27,7 @@ import {
   setParticipantAttendance,
 } from '@/src/lib/api/campus';
 import { clearAuthToken } from '@/src/lib/auth/token';
+import { formatCampusDateTimeLabel, parseCampusApiDateTime } from '@/src/lib/datetime/campusTime';
 import { useAppToast } from '@/src/view/hooks/useAppToast';
 
 // Tela do professor responsavel (ou admin): confirma a presenca dos inscritos.
@@ -40,8 +41,10 @@ export default function AttendanceManageScreen() {
   const [eventCode, setEventCode] = useState('');
   const [studentCode, setStudentCode] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [clockNow, setClockNow] = useState(Date.now());
 
   const handleError = useCallback(
     async (error: unknown, fallback: string) => {
@@ -57,6 +60,18 @@ export default function AttendanceManageScreen() {
   );
 
   const load = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    setEvent(null);
+    setParticipants([]);
+    setEventCode('');
+
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      setLoadError('Não foi possível identificar este evento. Volte à lista e tente novamente.');
+      setIsLoading(false);
+      return;
+    }
+
     try {
       const loadedEvent = await getEvent(id);
       const [loadedParticipants, loadedCode] = await Promise.all([
@@ -68,17 +83,30 @@ export default function AttendanceManageScreen() {
       setParticipants(loadedParticipants);
       setEventCode(loadedCode?.code ?? '');
     } catch (error) {
-      await handleError(error, 'Não foi possível carregar a lista de presença.');
+      if (isAuthSessionError(error)) {
+        await handleError(error, 'Não foi possível carregar a lista de presença.');
+        return;
+      }
+
+      setLoadError('Não foi possível carregar as informações de presença. Verifique sua conexão e tente novamente.');
     } finally {
       setIsLoading(false);
     }
   }, [handleError, id]);
 
   useEffect(() => {
-    if (Number.isFinite(id)) {
-      void load();
-    }
-  }, [id, load]);
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!event) return undefined;
+
+    const eventStartTime = new Date(event.event_datetime).getTime();
+    if (!Number.isFinite(eventStartTime) || eventStartTime <= clockNow) return undefined;
+
+    const timeout = setTimeout(() => setClockNow(Date.now()), eventStartTime - clockNow + 100);
+    return () => clearTimeout(timeout);
+  }, [clockNow, event]);
 
   const presentCount = useMemo(
     () => participants.filter((participant) => participant.attended).length,
@@ -126,11 +154,13 @@ export default function AttendanceManageScreen() {
   }
 
   const mode = event?.attendance_mode ?? 'none';
+  const eventHasStarted = Boolean(event && new Date(event.event_datetime).getTime() <= clockNow);
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <AppPageHeader
-        title={event ? `Presença · ${event.name}` : 'Presença'}
+        title="Controle de presença"
+        subtitle={event?.name ?? 'Gerencie as confirmações dos participantes'}
         leading={(
           <Pressable
             accessibilityLabel="Voltar"
@@ -138,7 +168,7 @@ export default function AttendanceManageScreen() {
             hitSlop={10}
             onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/(main)/calendario' as never))}
             style={appSurfaceStyles.iconButton}>
-            <MaterialIcons name="arrow-back" size={20} color={colors.text.primary} />
+            <MaterialIcons name="arrow-back" size={iconSizes.lg} color={colors.text.primary} />
           </Pressable>
         )}
         style={styles.header}
@@ -146,11 +176,28 @@ export default function AttendanceManageScreen() {
 
       {isLoading ? (
         <ActivityIndicator color={colors.text.primary} style={styles.loading} />
+      ) : loadError ? (
+        <View style={styles.loadErrorContent}>
+          <MaterialIcons name="cloud-off" size={iconSizes.display} color={colors.text.secondary} />
+          <Text style={styles.loadErrorTitle}>Não foi possível carregar a presença</Text>
+          <Text style={styles.loadErrorMessage}>{loadError}</Text>
+          <AppButton
+            label="Tentar novamente"
+            variant="primary"
+            fullWidth
+            onPress={() => void load()}
+            style={styles.retryButton}
+          />
+        </View>
       ) : (
         <ScrollView contentContainerStyle={styles.content}>
           <Text style={styles.summary}>
             {presentCount} de {participants.length} presentes
           </Text>
+
+          {mode === 'professor' && !eventHasStarted ? (
+            <Text style={styles.hint}>A confirmação manual ficará disponível a partir do início do evento.</Text>
+          ) : null}
 
           {mode === 'none' ? (
             <Text style={styles.hint}>
@@ -181,6 +228,7 @@ export default function AttendanceManageScreen() {
                 label="Ler QR code do aluno"
                 variant="primary"
                 fullWidth
+                disabled={!eventHasStarted}
                 onPress={() => setIsScannerOpen(true)}
                 style={styles.actionButton}
               />
@@ -188,6 +236,7 @@ export default function AttendanceManageScreen() {
                 <TextInput
                   autoCapitalize="none"
                   autoCorrect={false}
+                  editable={eventHasStarted}
                   onChangeText={setStudentCode}
                   onSubmitEditing={() => void confirmStudentCode()}
                   placeholder="Código do aluno"
@@ -198,6 +247,7 @@ export default function AttendanceManageScreen() {
                 <AppButton
                   label="Confirmar"
                   variant="primary"
+                  disabled={!eventHasStarted}
                   onPress={() => void confirmStudentCode()}
                   style={styles.inlineActionButton}
                 />
@@ -212,20 +262,27 @@ export default function AttendanceManageScreen() {
               <Pressable
                 accessibilityRole={mode === 'professor' ? 'checkbox' : 'text'}
                 accessibilityState={{ checked: participant.attended }}
-                disabled={mode !== 'professor' || busyUserId === participant.user_id}
+                disabled={mode !== 'professor' || !eventHasStarted || busyUserId === participant.user_id}
                 key={participant.user_id}
                 onPress={() => void toggleAttendance(participant)}
                 style={styles.row}>
                 <MaterialIcons
                   color={participant.attended ? '#1E7B3A' : '#9B9EA5'}
                   name={participant.attended ? 'check-box' : 'check-box-outline-blank'}
-                  size={24}
+                  size={iconSizes.xl}
                 />
                 <View style={styles.rowText}>
                   <Text style={styles.rowName}>
                     {participant.name} {participant.last_name}
                   </Text>
                   {participant.ra ? <Text style={styles.rowMeta}>RA {participant.ra}</Text> : null}
+                  <Text style={styles.rowMeta}>
+                    {mode === 'none'
+                      ? 'Presença contabilizada automaticamente'
+                      : participant.checked_in_at
+                        ? `Presença confirmada em ${formatCampusDateTimeLabel(parseCampusApiDateTime(participant.checked_in_at))}`
+                        : 'Presença pendente'}
+                  </Text>
                 </View>
               </Pressable>
             ))
@@ -250,10 +307,31 @@ export default function AttendanceManageScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     ...appLayoutStyles.screen, flex: 1 },
-  header: { ...appLayoutStyles.content, paddingBottom: 0, paddingTop: 20, marginBottom: 8 },
+  header: { ...appLayoutStyles.content, paddingBottom: 0, paddingTop: 16, marginBottom: 8 },
   actionButton: { alignSelf: 'stretch' },
   inlineActionButton: { minWidth: 108 },
   loading: { marginTop: 40 },
+  loadErrorContent: {
+    ...appLayoutStyles.content,
+    alignItems: 'center',
+    flex: 1,
+    gap: 12,
+    justifyContent: 'center',
+    paddingBottom: 40,
+  },
+  loadErrorTitle: {
+    color: colors.text.primary,
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  loadErrorMessage: {
+    color: colors.text.secondary,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
+  retryButton: { alignSelf: 'stretch' },
   content: {
     ...appLayoutStyles.content, gap: 16, paddingBottom: 40 },
   summary: { color: colors.text.primary, fontSize: 16, fontWeight: '700' },
@@ -272,7 +350,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     color: colors.text.primary,
     flex: 1,
-    height: 44,
+    height: 48,
     paddingHorizontal: 12,
   },
   row: {

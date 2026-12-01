@@ -18,7 +18,7 @@ import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-
 import { AppToast } from '@/components/ui/app-toast';
 import { useAppToast } from '@/src/view/hooks/useAppToast';
 import { AppBadge, AppButton, AppFieldLabel, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { getUser, getValidAuthSession, isAuthSessionError, updateUser } from '@/src/lib/api/campus';
 import type { CampusUser, UserRole } from '@/src/lib/api/campus';
 import { clearAuthToken } from '@/src/lib/auth/token';
@@ -30,6 +30,8 @@ export default function UserDetailsScreen() {
   const id = Number(userId);
 
   const [user, setUser] = useState<CampusUser | null>(null);
+  const [managerId, setManagerId] = useState<number | null>(null);
+  const [managerRole, setManagerRole] = useState<UserRole | null>(null);
   const [name, setName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
@@ -55,6 +57,8 @@ export default function UserDetailsScreen() {
         router.replace('/(tabs)/(main)' as never);
         return;
       }
+      setManagerId(Number(session.payload.sub));
+      setManagerRole(session.payload.role);
       const result = await getUser(id);
       setUser(result);
       setName(result.name);
@@ -77,12 +81,17 @@ export default function UserDetailsScreen() {
     void loadUser();
   }, [loadUser]);
 
+  const isSelf = user !== null && managerId === user.id;
+  const canEditTarget = user !== null && (user.role !== 'admin' || managerRole === 'admin' || isSelf);
+  const canChangeRole = user !== null && !isSelf && user.role !== 'admin';
+  const canChangeStatus = user !== null && !isSelf && (managerRole === 'admin' || user.role !== 'admin');
+
   const chooseRole = useCallback(() => {
-    setIsRolePickerVisible(true);
-  }, []);
+    if (canChangeRole) setIsRolePickerVisible(true);
+  }, [canChangeRole]);
 
   const handleSave = useCallback(async () => {
-    if (!user) return;
+    if (!user || !canEditTarget) return;
 
     if (!name.trim() || !lastName.trim()) {
       showToast({ message: 'Informe o nome e o sobrenome do usuário.', type: 'warning' });
@@ -125,7 +134,7 @@ export default function UserDetailsScreen() {
     } finally {
       setIsSaving(false);
     }
-  }, [email, lastName, name, role, router, showToast, user]);
+  }, [canEditTarget, email, lastName, name, role, router, showToast, user]);
 
   function goBack() {
     if (router.canGoBack()) router.back();
@@ -141,7 +150,7 @@ export default function UserDetailsScreen() {
             subtitle="Cadastro e permissões institucionais"
             leading={
               <Pressable accessibilityRole="button" accessibilityLabel="Voltar para a lista" onPress={goBack} style={styles.backButton}>
-                <MaterialIcons name="arrow-back" size={21} color={colors.text.heading} />
+                <MaterialIcons name="arrow-back" size={iconSizes.lg} color={colors.text.heading} />
               </Pressable>
             }
             style={styles.pageHeader}
@@ -163,46 +172,70 @@ export default function UserDetailsScreen() {
                 <View style={styles.summaryInfo}>
                   <Text style={styles.summaryName}>{user.name} {user.last_name}</Text>
                   <Text style={styles.summaryRole}>{roleLabel(user.role)}</Text>
+                  {user.role === 'student' && user.ra ? (
+                    <Text style={styles.summaryRa}>RA {user.ra}</Text>
+                  ) : null}
                 </View>
                 <AppBadge variant={user.is_active ? 'success' : 'danger'}>
                   {user.is_active ? 'Ativo' : 'Inativo'}
                 </AppBadge>
               </View>
 
-              <Field label="Nome" value={name} onChangeText={setName} />
-              <Field label="Sobrenome" value={lastName} onChangeText={setLastName} />
-              <Field label="E-mail institucional" value={email} onChangeText={setEmail} keyboardType="email-address" />
+              {canEditTarget ? (
+                <>
+                  <Field label="Nome" value={name} onChangeText={setName} />
+                  <Field label="Sobrenome" value={lastName} onChangeText={setLastName} />
+                  <Field label="E-mail institucional" value={email} onChangeText={setEmail} keyboardType="email-address" />
 
-              <AppFieldLabel label="Conta" style={styles.sharedFieldLabel} />
-              <Pressable accessibilityRole="button" onPress={chooseRole} style={styles.selectField}>
-                <Text style={styles.selectText}>{roleLabel(role)}</Text>
-                <MaterialIcons name="keyboard-arrow-down" size={20} color="#555B64" />
-              </Pressable>
+                  <AppFieldLabel label="Conta" style={styles.sharedFieldLabel} />
+                  {canChangeRole ? (
+                    <Pressable accessibilityRole="button" onPress={chooseRole} style={styles.selectField}>
+                      <Text style={styles.selectText}>{roleLabel(role)}</Text>
+                      <MaterialIcons name="keyboard-arrow-down" size={iconSizes.lg} color="#555B64" />
+                    </Pressable>
+                  ) : (
+                    <View style={styles.statusField}>
+                      <Text style={styles.selectText}>{roleLabel(role)}</Text>
+                    </View>
+                  )}
 
-              <AppFieldLabel label="Status" style={styles.sharedFieldLabel} />
-              <View style={styles.statusField}>
-                <Text style={styles.selectText}>{user.is_active ? 'Ativo' : 'Inativo'}</Text>
-                <View style={[styles.statusDot, user.is_active ? styles.activeDot : styles.inactiveDot]} />
-              </View>
+                  <AppFieldLabel label="Status" style={styles.sharedFieldLabel} />
+                  <View style={styles.statusField}>
+                    <Text style={styles.selectText}>{user.is_active ? 'Ativo' : 'Inativo'}</Text>
+                    <View style={[styles.statusDot, user.is_active ? styles.activeDot : styles.inactiveDot]} />
+                  </View>
 
-              <AppButton
-                label={isSaving ? 'Salvando...' : 'Salvar alterações'}
-                variant="primary"
-                size="lg"
-                fullWidth
-                loading={isSaving}
-                disabled={isSaving}
-                icon={!isSaving ? <MaterialIcons name="check" size={18} color={colors.text.primary} /> : undefined}
-                onPress={() => void handleSave()}
-              />
+                  <AppButton
+                    label={isSaving ? 'Salvando...' : 'Salvar alterações'}
+                    variant="primary"
+                    size="lg"
+                    fullWidth
+                    loading={isSaving}
+                    disabled={isSaving}
+                    icon={!isSaving ? <MaterialIcons name="check" size={iconSizes.md} color={colors.text.primary} /> : undefined}
+                    onPress={() => void handleSave()}
+                  />
+                </>
+              ) : (
+                <View style={styles.permissionNotice}>
+                  <MaterialIcons name="lock-outline" size={iconSizes.md} color={colors.text.muted} />
+                  <Text style={styles.permissionNoticeText}>
+                    Somente administradores podem alterar os dados de outra conta administrativa.
+                  </Text>
+                </View>
+              )}
 
-              <AppButton
-                label={user.is_active ? 'Inativar usuário' : 'Reativar usuário'}
-                variant={user.is_active ? 'danger' : 'outline'}
-                fullWidth
-                icon={<MaterialIcons name={user.is_active ? 'person-off' : 'person-add-alt-1'} size={18} color={user.is_active ? colors.status.danger : colors.text.heading} />}
-                onPress={() => router.push({ pathname: '/gestao/status/[userId]', params: { userId: String(user.id) } } as never)}
-              />
+              {canChangeStatus ? (
+                <AppButton
+                  label={user.is_active ? 'Inativar usuário' : 'Reativar usuário'}
+                  variant={user.is_active ? 'danger' : 'outline'}
+                  size="lg"
+                  fullWidth
+                  icon={<MaterialIcons name={user.is_active ? 'person-off' : 'person-add-alt-1'} size={iconSizes.md} color={user.is_active ? colors.status.danger : colors.text.heading} />}
+                  onPress={() => router.push({ pathname: '/gestao/status/[userId]', params: { userId: String(user.id) } } as never)}
+                  style={styles.statusActionButton}
+                />
+              ) : null}
             </>
           ) : null}
         </ScrollView>
@@ -228,9 +261,9 @@ export default function UserDetailsScreen() {
                 accessibilityState={{ selected: role === option.value }}
                 onPress={() => { setRole(option.value); setIsRolePickerVisible(false); }}
                 style={[styles.roleOption, role === option.value && styles.roleOptionSelected]}>
-                <MaterialIcons name={option.icon} size={19} color={colors.text.secondary} />
+                <MaterialIcons name={option.icon} size={iconSizes.md} color={colors.text.secondary} />
                 <Text style={styles.roleOptionText}>{option.label}</Text>
-                {role === option.value ? <MaterialIcons name="check-circle" size={19} color={colors.brand.emphasis} /> : null}
+                {role === option.value ? <MaterialIcons name="check-circle" size={iconSizes.md} color={colors.brand.emphasis} /> : null}
               </Pressable>
             ))}
             <AppButton label="Cancelar" variant="outline" fullWidth onPress={() => setIsRolePickerVisible(false)} />
@@ -262,6 +295,7 @@ const styles = StyleSheet.create({
   keyboard: { flex: 1 },
   content: { ...appLayoutStyles.content, paddingBottom: 40 },
   pageHeader: { marginBottom: 16 },
+  statusActionButton: { marginTop: 12 },
   sharedFieldLabel: { marginBottom: 7 },
   backButton: { ...appSurfaceStyles.iconButton, width: 40, height: 40, marginBottom: 0 },
   loading: { marginTop: 40 },
@@ -273,6 +307,7 @@ const styles = StyleSheet.create({
   summaryInfo: { flex: 1, gap: 3 },
   summaryName: { color: colors.text.heading, fontSize: 13, fontWeight: '800' },
   summaryRole: { color: colors.text.muted, fontSize: 10 },
+  summaryRa: { color: colors.text.muted, fontSize: 10, fontWeight: '600' },
   fieldLabel: { color: colors.text.heading, fontSize: 12, fontWeight: '700', marginBottom: 7, marginTop: 3 },
   input: { ...appSurfaceStyles.input, height: 48 },
   selectField: { ...appSurfaceStyles.input, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 48, marginBottom: 13 },
@@ -282,6 +317,8 @@ const styles = StyleSheet.create({
   activeDot: { backgroundColor: colors.status.success },
   inactiveDot: { backgroundColor: colors.status.danger },
   fieldGroup: { gap: 7, marginBottom: 14 },
+  permissionNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, padding: 13, marginBottom: 14, borderRadius: 11, backgroundColor: colors.surface.subtle },
+  permissionNoticeText: { flex: 1, color: colors.text.muted, fontSize: 11, lineHeight: 16 },
   modalOverlay: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(17, 24, 39, 0.42)' },
   modalBackdrop: { ...StyleSheet.absoluteFillObject },
   roleModal: { width: '100%', maxWidth: 420, alignSelf: 'center', backgroundColor: colors.surface.card, borderRadius: 18, borderWidth: 1, borderColor: colors.border.default, padding: 20, gap: 10 },

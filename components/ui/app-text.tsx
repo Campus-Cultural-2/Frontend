@@ -60,7 +60,7 @@ AppText.displayName = 'AppText';
 
 /** TextInput counterpart so entered text matches the app typography. */
 export const AppTextInput = forwardRef<NativeTextInputInstance, TextInputProps>(
-  ({ style, ...props }, ref) => {
+  ({ style, selectionColor, ...props }, ref) => {
     const flattened = StyleSheet.flatten(style);
     const fontSize = flattened?.fontSize ?? typography.size.body;
 
@@ -68,6 +68,7 @@ export const AppTextInput = forwardRef<NativeTextInputInstance, TextInputProps>(
       <NativeTextInput
         {...props}
         ref={ref}
+        selectionColor={selectionColor ?? colors.brand.emphasis}
         style={[
           styles.inputBase,
           style,

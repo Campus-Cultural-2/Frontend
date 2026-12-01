@@ -10,19 +10,23 @@ const SWIPE_VELOCITY = 0.48;
 export function TabScreenTransition({ children }: { children: ReactNode }) {
   const transition = useContext(TabTransitionContext);
   const onSwipeTab = transition?.onSwipeTab;
+  const isTabSwipeBlocked = transition?.isTabSwipeBlocked;
 
   const panResponder = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) => (
-      Math.abs(gesture.dx) > 22 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2
+      !isTabSwipeBlocked?.()
+      && Math.abs(gesture.dx) > 22
+      && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2
     ),
     onPanResponderRelease: (_event, gesture) => {
+      if (isTabSwipeBlocked?.()) return;
       const enoughDistance = Math.abs(gesture.dx) >= SWIPE_DISTANCE;
       const enoughVelocity = Math.abs(gesture.vx) >= SWIPE_VELOCITY;
       if (!enoughDistance && !enoughVelocity) return;
       onSwipeTab?.(gesture.dx < 0 ? 1 : -1);
     },
     onPanResponderTerminationRequest: () => true,
-  }), [onSwipeTab]);
+  }), [isTabSwipeBlocked, onSwipeTab]);
 
   return (
     <View style={styles.container} {...panResponder.panHandlers}>

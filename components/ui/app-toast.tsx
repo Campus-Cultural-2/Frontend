@@ -6,7 +6,7 @@ import {
 } from 'react-native';
 
 import { AppText as Text } from '@/components/ui/app-text';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 
 export type AppToastType = 'error' | 'success' | 'warning';
 
@@ -34,7 +34,7 @@ export function AppToast({ bottom = 112, message, type = 'success', visible }: A
       duration={240}
       style={[styles.toast, styles[type], { bottom, pointerEvents: 'none' }]}
       useNativeDriver={Platform.OS !== 'web'}>
-      <MaterialIcons name={iconByType[type]} size={18} color={colors.text.primary} />
+      <MaterialIcons name={iconByType[type]} size={iconSizes.md} color={colors.text.primary} />
       <Text style={styles.text}>{message}</Text>
     </Animatable.View>
   );

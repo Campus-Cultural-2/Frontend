@@ -11,21 +11,28 @@ import {
   Share,
   StyleSheet,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import type { DateType } from 'react-native-ui-datepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
 import { AppButton, AppFieldLabel, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { AppToast } from '@/components/ui/app-toast';
 import { CampusDatePicker } from '@/components/ui/campus-date-picker';
+import { CampusTimePickerModal } from '@/components/ui/campus-time-picker-modal';
+import { AttendanceModeSelector, getAttendanceModeLabel } from '@/components/ui/attendance-mode-selector';
 import { createEvent, getValidAuthSession, isAuthSessionError } from '@/src/lib/api/campus';
 import type { AttendanceMode, HoursGroup } from '@/src/lib/api/schemas';
 import { clearAuthToken } from '@/src/lib/auth/token';
 import {
   CAMPUS_TIME_ZONE,
+  formatCampusDateOnly,
   formatCampusDateTimeLabel,
+  formatCampusTimeOnly,
+  mergeCampusDateAndTime,
+  setCampusTime,
   toCampusDateTimeIso,
 } from '@/src/lib/datetime/campusTime';
 import { useAppToast } from '@/src/view/hooks/useAppToast';
@@ -56,24 +63,6 @@ type EventWizardForm = {
 
 type WizardStep = 1 | 2 | 3 | 4;
 
-const ATTENDANCE_OPTIONS: { description: string; label: string; value: AttendanceMode }[] = [
-  {
-    description: 'Todos os inscritos contam como presentes.',
-    label: 'Sem confirmação',
-    value: 'none',
-  },
-  {
-    description: 'Você confirma na lista ou lendo o QR code de cada aluno.',
-    label: 'Pelo professor',
-    value: 'professor',
-  },
-  {
-    description: 'O aluno lê o código (QR code) do evento para confirmar.',
-    label: 'Pelo aluno',
-    value: 'student',
-  },
-];
-
 const INITIAL_FORM: EventWizardForm = {
   name: '',
   dateTime: '',
@@ -83,12 +72,14 @@ const INITIAL_FORM: EventWizardForm = {
   description: '',
   workload: '20',
   hoursGroup: 'group_1',
-  capacity: '120',
+  capacity: '',
   issueCertificate: true,
 };
 
 export default function EventCreationWizard() {
   const router = useRouter();
+  const { width: viewportWidth } = useWindowDimensions();
+  const stackDateTimeFields = viewportWidth < 420;
   const { showToast, toast } = useAppToast();
   const [form, setForm] = useState<EventWizardForm>(INITIAL_FORM);
   const [step, setStep] = useState<WizardStep>(1);
@@ -97,6 +88,7 @@ export default function EventCreationWizard() {
   const [pickerTarget, setPickerTarget] = useState<'start' | 'end'>('start');
   const [draftDate, setDraftDate] = useState<Date>(() => getDefaultDate());
   const [isDatePickerVisible, setIsDatePickerVisible] = useState(false);
+  const [timePickerTarget, setTimePickerTarget] = useState<'start' | 'end' | null>(null);
   const [isCategoryPickerVisible, setIsCategoryPickerVisible] = useState(false);
   const [isCheckingPermission, setIsCheckingPermission] = useState(true);
   const [hasPermission, setHasPermission] = useState(false);
@@ -123,7 +115,7 @@ export default function EventCreationWizard() {
         const session = await getValidAuthSession();
         if (!active) return;
 
-        if (session.payload.role !== 'professor') {
+        if (session.payload.role !== 'professor' && session.payload.role !== 'admin') {
           router.replace('/(tabs)/(main)/calendario' as never);
           return;
         }
@@ -164,6 +156,7 @@ export default function EventCreationWizard() {
         setPickerTarget('start');
         setDraftDate(getDefaultDate());
         setIsDatePickerVisible(false);
+        setTimePickerTarget(null);
         setIsCategoryPickerVisible(false);
         setPublishedEventId(null);
         setErrors({});
@@ -183,15 +176,15 @@ export default function EventCreationWizard() {
   }
 
   function openEndDatePicker() {
-    // Sugere uma hora depois do inicio.
     const start = selectedDate ?? getDefaultDate();
+    const suggestedEnd = new Date(start.getTime() + 60 * 60 * 1000);
     setPickerTarget('end');
-    setDraftDate(
-      selectedEndDate && selectedEndDate.getTime() > start.getTime()
-        ? selectedEndDate
-        : new Date(start.getTime() + 60 * 60 * 1000),
-    );
+    setDraftDate(selectedEndDate ?? suggestedEnd);
     setIsDatePickerVisible(true);
+  }
+
+  function openTimePicker(target: 'start' | 'end') {
+    setTimePickerTarget(target);
   }
 
   function handleDatePickerChange(value: DateType) {
@@ -201,38 +194,37 @@ export default function EventCreationWizard() {
 
   function confirmDate() {
     if (pickerTarget === 'end') {
-      if (selectedDate && draftDate.getTime() <= selectedDate.getTime()) {
-        setErrors((current) => ({
-          ...current,
-          endDateTime: 'O encerramento precisa ser depois do início.',
-        }));
-        showToast({
-          message: 'O horário de encerramento precisa ser depois do início.',
-          type: 'warning',
-        });
-        return;
-      }
-
-      setSelectedEndDate(draftDate);
-      updateField('endDateTime', formatCampusDateTimeLabel(draftDate));
+      const currentEnd = selectedEndDate ?? new Date((selectedDate ?? getDefaultDate()).getTime() + 60 * 60 * 1000);
+      const nextEnd = mergeCampusDateAndTime(draftDate, currentEnd);
+      setSelectedEndDate(nextEnd);
+      updateField('endDateTime', formatCampusDateTimeLabel(nextEnd));
       setIsDatePickerVisible(false);
       return;
     }
 
-    if (draftDate.getTime() <= Date.now()) {
-      setErrors((current) => ({ ...current, dateTime: 'Escolha uma data e horário futuros.' }));
-      showToast({ message: 'O evento precisa ter data e horário futuros.', type: 'warning' });
-      return;
-    }
-
-    setSelectedDate(draftDate);
-    updateField('dateTime', formatCampusDateTimeLabel(draftDate));
-    if (selectedEndDate && selectedEndDate.getTime() <= draftDate.getTime()) {
-      // O inicio passou do fim antigo: o fim precisa ser escolhido de novo.
-      setSelectedEndDate(null);
-      updateField('endDateTime', '');
-    }
+    const currentStart = selectedDate ?? getDefaultDate();
+    const nextStart = mergeCampusDateAndTime(draftDate, currentStart);
+    setSelectedDate(nextStart);
+    updateField('dateTime', formatCampusDateTimeLabel(nextStart));
     setIsDatePickerVisible(false);
+  }
+
+  function confirmTime(hours: number, minutes: number) {
+    if (!timePickerTarget) return;
+    const target = timePickerTarget;
+    const currentValue = target === 'start'
+      ? selectedDate ?? getDefaultDate()
+      : selectedEndDate ?? new Date((selectedDate ?? getDefaultDate()).getTime() + 60 * 60 * 1000);
+    const nextValue = setCampusTime(currentValue, hours, minutes);
+
+    if (target === 'start') {
+      setSelectedDate(nextValue);
+      updateField('dateTime', formatCampusDateTimeLabel(nextValue));
+    } else {
+      setSelectedEndDate(nextValue);
+      updateField('endDateTime', formatCampusDateTimeLabel(nextValue));
+    }
+    setTimePickerTarget(null);
   }
 
   function validateInformation() {
@@ -251,7 +243,7 @@ export default function EventCreationWizard() {
     setErrors(nextErrors);
 
     if (Object.keys(nextErrors).length) {
-      showToast({ message: 'Preencha os campos obrigatórios para continuar.', type: 'warning' });
+      showToast({ message: 'Revise os campos destacados antes de continuar.', type: 'warning' });
       return false;
     }
     return true;
@@ -260,11 +252,11 @@ export default function EventCreationWizard() {
   function validateCertificateDetails() {
     const nextErrors: Partial<Record<keyof EventWizardForm, string>> = {};
     const workload = Number(form.workload);
-    const capacity = Number(form.capacity);
+    const capacity = Number(form.capacity.trim());
     if (form.issueCertificate && (!Number.isFinite(workload) || workload <= 0)) {
       nextErrors.workload = 'Informe uma carga horária válida.';
     }
-    if (!Number.isInteger(capacity) || capacity <= 0) {
+    if (!form.capacity.trim() || !Number.isInteger(capacity) || capacity <= 0) {
       nextErrors.capacity = 'Informe uma capacidade válida.';
     }
     setErrors((current) => ({ ...current, ...nextErrors }));
@@ -290,7 +282,7 @@ export default function EventCreationWizard() {
         has_certificate: form.issueCertificate,
         workload_hours: form.issueCertificate ? Number(form.workload) : null,
         hours_group: form.issueCertificate ? form.hoursGroup : null,
-        max_participants: Number(form.capacity),
+        max_participants: Number(form.capacity.trim()),
       });
       setPublishedEventId(createdEvent.id);
       setStep(4);
@@ -353,7 +345,7 @@ export default function EventCreationWizard() {
                   }
                 }}
                 style={styles.backButton}>
-                <MaterialIcons name="arrow-back" size={20} color={PRIMARY} />
+                <MaterialIcons name="arrow-back" size={iconSizes.lg} color={PRIMARY} />
                 <Text style={styles.backText}>Voltar</Text>
               </Pressable>
 
@@ -388,25 +380,64 @@ export default function EventCreationWizard() {
                     icon="auto-awesome"
                   />
 
-                  <WizardInput
-                    label="Início do evento"
-                    required
-                    placeholder="Selecione a data e o horário"
-                    value={form.dateTime}
-                    onPress={openDatePicker}
-                    error={errors.dateTime}
-                    icon="event"
-                  />
-
-                  <WizardInput
-                    label="Encerramento do evento"
-                    required
-                    placeholder="Selecione a data e o horário de encerramento"
-                    value={form.endDateTime}
-                    onPress={openEndDatePicker}
-                    error={errors.endDateTime}
-                    icon="event-available"
-                  />
+                  <View>
+                    <View style={[styles.dateTimeFields, stackDateTimeFields && styles.dateTimeFieldsStacked]}>
+                      <View style={[styles.flexField, stackDateTimeFields && styles.flexFieldStacked]}>
+                        <WizardInput
+                          label="Data de início"
+                          required
+                          placeholder="Selecione a data"
+                          value={selectedDate ? formatCampusDateOnly(selectedDate) : ''}
+                          onPress={openDatePicker}
+                          error={errors.dateTime}
+                          showErrorMessage={false}
+                          icon="event"
+                        />
+                      </View>
+                      <View style={[styles.flexField, stackDateTimeFields && styles.flexFieldStacked]}>
+                        <WizardInput
+                          label="Horário de início"
+                          required
+                          placeholder="00:00"
+                          value={selectedDate ? formatCampusTimeOnly(selectedDate) : ''}
+                          onPress={() => openTimePicker('start')}
+                          error={errors.dateTime}
+                          showErrorMessage={false}
+                          icon="schedule"
+                        />
+                      </View>
+                    </View>
+                    {errors.dateTime ? <Text style={styles.errorText}>{errors.dateTime}</Text> : null}
+                  </View>
+                  <View>
+                    <View style={[styles.dateTimeFields, stackDateTimeFields && styles.dateTimeFieldsStacked]}>
+                      <View style={[styles.flexField, stackDateTimeFields && styles.flexFieldStacked]}>
+                        <WizardInput
+                          label="Data de encerramento"
+                          required
+                          placeholder="Selecione a data"
+                          value={selectedEndDate ? formatCampusDateOnly(selectedEndDate) : ''}
+                          onPress={openEndDatePicker}
+                          error={errors.endDateTime}
+                          showErrorMessage={false}
+                          icon="event-available"
+                        />
+                      </View>
+                      <View style={[styles.flexField, stackDateTimeFields && styles.flexFieldStacked]}>
+                        <WizardInput
+                          label="Horário de encerramento"
+                          required
+                          placeholder="00:00"
+                          value={selectedEndDate ? formatCampusTimeOnly(selectedEndDate) : ''}
+                          onPress={() => openTimePicker('end')}
+                          error={errors.endDateTime}
+                          showErrorMessage={false}
+                          icon="schedule"
+                        />
+                      </View>
+                    </View>
+                    {errors.endDateTime ? <Text style={styles.errorText}>{errors.endDateTime}</Text> : null}
+                  </View>
 
                   <WizardInput
                     label="Local"
@@ -493,9 +524,9 @@ export default function EventCreationWizard() {
                       <Pressable
                         onPress={() => setIsCategoryPickerVisible(true)}
                         style={styles.inputShell}>
-                        <MaterialIcons name="layers" size={17} color="#777E87" />
+                        <MaterialIcons name="layers" size={iconSizes.md} color="#777E87" />
                         <Text numberOfLines={1} style={styles.inputValue}>{getHoursGroupLabel(form.hoursGroup)}</Text>
-                        <MaterialIcons name="expand-more" size={18} color="#737982" />
+                        <MaterialIcons name="expand-more" size={iconSizes.md} color="#737982" />
                       </Pressable>
                     </View>
                   </View>
@@ -503,7 +534,7 @@ export default function EventCreationWizard() {
                   <WizardInput
                     label="Limite máximo de participantes"
                     required
-                    placeholder="120 participantes"
+                    placeholder="Ex.: 120"
                     value={form.capacity}
                     onChangeText={(value) => updateField('capacity', value.replace(/[^0-9]/g, ''))}
                     error={errors.capacity}
@@ -514,33 +545,11 @@ export default function EventCreationWizard() {
 
                   <View>
                     <AppFieldLabel label="Confirmação de presença" style={styles.sharedFieldLabel} />
-                    <View accessibilityRole="radiogroup" accessibilityLabel="Confirmação de presença" style={{ gap: 8, marginTop: 8 }}>
-                      {ATTENDANCE_OPTIONS.map((option) => {
-                        const selected = option.value === form.attendanceMode;
-
-                        return (
-                          <Pressable
-                            accessibilityRole="radio"
-                            accessibilityState={{ selected }}
-                            key={option.value}
-                            onPress={() => updateField('attendanceMode', option.value)}
-                            style={[
-                              styles.certificateCard,
-                              { gap: 4, paddingVertical: 12 },
-                              selected ? styles.attendanceOptionSelected : null,
-                            ]}>
-                            <View style={styles.certificateCopy}>
-                              <Text style={styles.cardTitleSmall}>{option.label}</Text>
-                              <Text style={styles.cardDescriptionSmall}>{option.description}</Text>
-                            </View>
-                            <MaterialIcons
-                              color={selected ? INK : '#B8BCC2'}
-                              name={selected ? 'radio-button-checked' : 'radio-button-unchecked'}
-                              size={20}
-                            />
-                          </Pressable>
-                        );
-                      })}
+                    <View style={{ marginTop: 8 }}>
+                      <AttendanceModeSelector
+                        value={form.attendanceMode}
+                        onChange={(mode) => updateField('attendanceMode', mode)}
+                      />
                     </View>
                   </View>
 
@@ -564,7 +573,7 @@ export default function EventCreationWizard() {
                     <View style={styles.horizontalRule} />
                     <ReviewLine icon="event" label="DATA E HORÁRIO" value={selectedDate ? `${eventDateSummary} · ${formatCampusDateTimeLabel(selectedDate).split('·').pop()?.trim()}` : ''} />
                     <ReviewLine icon="schedule" label="ENCERRAMENTO" value={selectedEndDate ? formatCampusDateTimeLabel(selectedEndDate) : ''} />
-                    <ReviewLine icon="how-to-reg" label="PRESENÇA" value={ATTENDANCE_OPTIONS.find((option) => option.value === form.attendanceMode)?.label ?? ''} />
+                    <ReviewLine icon="how-to-reg" label="PRESENÇA" value={getAttendanceModeLabel(form.attendanceMode)} />
                     <ReviewLine icon="place" label="LOCAL" value={form.place.trim()} />
                     <Text style={styles.reviewDescription}>{form.description.trim()}</Text>
                   </View>
@@ -606,7 +615,7 @@ export default function EventCreationWizard() {
               <Text style={styles.pageSubtitle}>A programação já está disponível.</Text>
               <View style={styles.successCard}>
                 <View style={styles.successIconCircle}>
-                  <MaterialIcons name="check" size={34} color="#23764F" />
+                  <MaterialIcons name="check" size={iconSizes.display} color="#23764F" />
                 </View>
                 <Text style={styles.successTitle}>Tudo certo!</Text>
                 <Text style={styles.successText}>
@@ -644,7 +653,7 @@ export default function EventCreationWizard() {
                 label="Compartilhar"
                 variant="outline"
                 fullWidth
-                icon={<MaterialIcons name="share" size={17} color={INK} />}
+                icon={<MaterialIcons name="share" size={iconSizes.md} color={INK} />}
                 onPress={() => void shareEvent()}
                 style={styles.secondaryAction}
               />
@@ -664,9 +673,9 @@ export default function EventCreationWizard() {
         <View style={styles.modalOverlay}>
           <View style={styles.dateModalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{pickerTarget === 'end' ? 'Encerramento do evento' : 'Início do evento'}</Text>
+              <Text style={styles.modalTitle}>{pickerTarget === 'end' ? 'Data de encerramento' : 'Data de início'}</Text>
               <Pressable accessibilityRole="button" onPress={() => setIsDatePickerVisible(false)} hitSlop={10}>
-                <MaterialIcons name="close" size={22} color={colors.text.secondary} />
+                <MaterialIcons name="close" size={iconSizes.lg} color={colors.text.secondary} />
               </Pressable>
             </View>
             <CampusDatePicker
@@ -674,12 +683,10 @@ export default function EventCreationWizard() {
               endYear={new Date().getFullYear() + 5}
               firstDayOfWeek={0}
               locale="pt-br"
-              minDate={pickerTarget === 'end' && selectedDate ? selectedDate : new Date()}
+              minDate={new Date()}
               onChange={(params) => handleDatePickerChange(params.date)}
               startYear={new Date().getFullYear()}
-              timePicker
               timeZone={CAMPUS_TIME_ZONE}
-              use12Hours={false}
             />
             <View style={styles.modalActions}>
               <Pressable onPress={() => setIsDatePickerVisible(false)} style={styles.modalCancelButton}>
@@ -692,6 +699,18 @@ export default function EventCreationWizard() {
           </View>
         </View>
       </Modal>
+
+      <CampusTimePickerModal
+        initialValue={formatCampusTimeOnly(
+          timePickerTarget === 'end'
+            ? selectedEndDate ?? new Date((selectedDate ?? getDefaultDate()).getTime() + 60 * 60 * 1000)
+            : selectedDate ?? getDefaultDate(),
+        )}
+        onClose={() => setTimePickerTarget(null)}
+        onConfirm={confirmTime}
+        title={timePickerTarget === 'end' ? 'Horário de encerramento' : 'Horário de início'}
+        visible={timePickerTarget !== null}
+      />
 
       <Modal
         animationType="fade"
@@ -711,7 +730,7 @@ export default function EventCreationWizard() {
                 }}
                 style={styles.categoryOption}>
                 <Text style={styles.categoryOptionText}>{group.label}</Text>
-                {form.hoursGroup === group.value ? <MaterialIcons name="check" size={19} color={INK} /> : null}
+                {form.hoursGroup === group.value ? <MaterialIcons name="check" size={iconSizes.md} color={INK} /> : null}
               </Pressable>
             ))}
           </Pressable>
@@ -730,6 +749,7 @@ function WizardInput({
   value,
   onChangeText,
   error,
+  showErrorMessage = true,
   icon,
   suffix,
   keyboardType,
@@ -741,33 +761,49 @@ function WizardInput({
   value: string;
   onChangeText?: (value: string) => void;
   error?: string;
+  showErrorMessage?: boolean;
   icon?: keyof typeof MaterialIcons.glyphMap;
   suffix?: string;
   keyboardType?: 'default' | 'numeric';
   onPress?: () => void;
 }) {
-  const shell = (
-    <View style={[styles.inputShell, error ? styles.inputError : null]}>
-      {icon ? <MaterialIcons name={icon} size={17} color="#777E87" /> : null}
+  const valueContent = onPress ? (
+    <View style={styles.inputValueContainer}>
+      <Text numberOfLines={1} style={[styles.inputValue, !value ? styles.placeholder : null]}>
+        {value || placeholder || ''}
+      </Text>
+    </View>
+  ) : (
+    <View style={styles.inputValueContainer}>
       <TextInput
-        editable={!onPress}
         keyboardType={keyboardType ?? 'default'}
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor="#A4A9B0"
-        style={styles.inputValue}
+        style={styles.inputTextInput}
         value={value}
       />
+    </View>
+  );
+
+  const shell = (
+    <View style={[styles.inputShell, error ? styles.inputError : null]}>
+      {icon ? <MaterialIcons name={icon} size={iconSizes.md} color="#777E87" /> : null}
+      {valueContent}
       {suffix ? <Text style={styles.inputSuffix}>{suffix}</Text> : null}
-      {onPress ? <MaterialIcons name="expand-more" size={18} color="#737982" /> : null}
+      {onPress ? <MaterialIcons name="expand-more" size={iconSizes.md} color="#737982" /> : null}
     </View>
   );
 
   return (
     <View style={styles.fieldWrap}>
       <AppFieldLabel label={label} required={required} style={styles.sharedFieldLabel} />
-      {onPress ? <Pressable onPress={onPress}>{shell}</Pressable> : shell}
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+      {onPress ? (
+        <Pressable accessibilityRole="button" onPress={onPress}>
+          {shell}
+        </Pressable>
+      ) : shell}
+      {error && showErrorMessage ? <Text style={styles.errorText}>{error}</Text> : null}
     </View>
   );
 }
@@ -775,7 +811,7 @@ function WizardInput({
 function ReviewLine({ icon, label, value }: { icon: keyof typeof MaterialIcons.glyphMap; label: string; value: string }) {
   return (
     <View style={styles.reviewLine}>
-      <MaterialIcons name={icon} size={16} color="#7C828A" />
+      <MaterialIcons name={icon} size={iconSizes.sm} color="#7C828A" />
       <View style={styles.reviewLineCopy}>
         <Text style={styles.reviewLineLabel}>{label}</Text>
         <Text style={styles.reviewLineValue}>{value}</Text>
@@ -803,7 +839,7 @@ function PrimaryButton({
       fullWidth
       disabled={disabled}
       loading={disabled}
-      icon={!disabled ? <MaterialIcons name={icon} size={17} color={INK} /> : undefined}
+      icon={!disabled ? <MaterialIcons name={icon} size={iconSizes.md} color={INK} /> : undefined}
       onPress={onPress}
       style={styles.primaryAction}
     />
@@ -892,6 +928,26 @@ const styles = StyleSheet.create({
   formSection: {
     gap: 15,
   },
+  dateTimeFields: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    width: '100%',
+  },
+  dateTimeFieldsStacked: {
+    flexDirection: 'column',
+  },
+  flexField: {
+    flex: 1,
+    minWidth: 0,
+  },
+  flexFieldStacked: {
+    alignSelf: 'stretch',
+    flexBasis: 'auto',
+    flexGrow: 0,
+    flexShrink: 0,
+    width: '100%',
+  },
   fieldWrap: {
     marginBottom: 2,
   },
@@ -908,13 +964,26 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 13,
   },
+  inputValueContainer: {
+    alignSelf: 'stretch',
+    flex: 1,
+    justifyContent: 'center',
+    minWidth: 0,
+  },
   inputValue: {
     color: colors.text.primary,
-    flex: 1,
     fontSize: 14,
-    minHeight: 46,
-    paddingHorizontal: 0,
-    paddingVertical: 10,
+    lineHeight: 20,
+    padding: 0,
+  },
+  inputTextInput: {
+    color: colors.text.primary,
+    fontSize: 14,
+    height: 24,
+    lineHeight: 20,
+    padding: 0,
+    textAlignVertical: 'center',
+    width: '100%',
   },
   placeholder: {
     color: '#A4A9B0',
@@ -935,10 +1004,6 @@ const styles = StyleSheet.create({
   twoColumnRow: {
     flexDirection: 'row',
     gap: 12,
-  },
-  flexField: {
-    flex: 1,
-    minWidth: 0,
   },
   descriptionInput: {
     ...appSurfaceStyles.input,
@@ -1092,7 +1157,7 @@ const styles = StyleSheet.create({
   },
   draftBadgeText: {
     color: '#A75D0B',
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '800',
   },
   horizontalRule: {
@@ -1138,7 +1203,7 @@ const styles = StyleSheet.create({
   },
   statusBadgeText: {
     color: '#278253',
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '800',
   },
   statusBadgeTextOff: {
@@ -1206,7 +1271,7 @@ const styles = StyleSheet.create({
   },
   openRegistrationsText: {
     color: '#278253',
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.4,
   },

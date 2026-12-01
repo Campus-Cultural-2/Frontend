@@ -34,6 +34,7 @@ export default function TabsStackLayout() {
       <Stack.Screen name="certificado-detalhe" options={{ headerShown: false }} />
       <Stack.Screen name="certificados-participantes" options={{ headerShown: false }} />
       <Stack.Screen name="certificados-configurar" options={{ headerShown: false }} />
+      <Stack.Screen name="certificados-editar" options={{ headerShown: false }} />
       <Stack.Screen name="certificados-resultado" options={{ headerShown: false }} />
       </Stack>
     </BackSwipeBoundary>

@@ -1,4 +1,5 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { useRouter } from 'expo-router';
 import React from 'react';
 import {
@@ -9,7 +10,6 @@ import {
 
 import { AppText as Text } from '@/components/ui/app-text';
 import { AppBadge, AppButton, AppPageHeader, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
 
 export const CERTIFICATE_COLORS = {
   background: colors.surface.page,
@@ -47,7 +47,7 @@ export function CertificateScreenHeading({
       hitSlop={10}
       onPress={handleBack}
       style={appSurfaceStyles.iconButton}>
-      <MaterialIcons name="arrow-back" size={20} color={CERTIFICATE_COLORS.ink} />
+      <MaterialIcons name="arrow-back" size={iconSizes.lg} color={CERTIFICATE_COLORS.ink} />
     </Pressable>
   ) : undefined;
 
@@ -84,7 +84,7 @@ export function CertificateInfoBanner({
 
   return (
     <View style={[styles.banner, { backgroundColor: backgroundByTone[tone] }]}>
-      <MaterialIcons name={iconByTone[tone]} size={19} color={iconColorByTone[tone]} />
+      <MaterialIcons name={iconByTone[tone]} size={iconSizes.md} color={iconColorByTone[tone]} />
       <View style={styles.bannerCopy}>
         <Text style={styles.bannerTitle}>{title}</Text>
         <Text style={styles.bannerMessage}>{message}</Text>
@@ -116,19 +116,27 @@ export function CertificatePrimaryButton({
   onPress,
   disabled = false,
   icon = 'arrow-forward',
+  size = 'lg',
+  fullWidth = false,
+  textSize,
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
   icon?: keyof typeof MaterialIcons.glyphMap;
+  size?: 'sm' | 'md' | 'lg';
+  fullWidth?: boolean;
+  textSize?: number;
 }) {
   return (
     <AppButton
       label={label}
       variant="primary"
-      size="lg"
+      size={size}
+      fullWidth={fullWidth}
       disabled={disabled}
-      icon={<MaterialIcons name={icon} size={18} color={colors.text.primary} />}
+      icon={<MaterialIcons name={icon} size={size === 'md' ? iconSizes.sm : iconSizes.md} color={colors.text.primary} />}
+      textStyle={textSize ? { fontSize: textSize, lineHeight: 18, fontWeight: '800' } : undefined}
       onPress={onPress}
     />
   );
@@ -151,7 +159,7 @@ export function CertificateSecondaryButton({
       variant="outline"
       size="md"
       disabled={disabled}
-      icon={icon ? <MaterialIcons name={icon} size={17} color={colors.text.heading} /> : undefined}
+      icon={icon ? <MaterialIcons name={icon} size={iconSizes.md} color={colors.text.heading} /> : undefined}
       onPress={onPress}
     />
   );
@@ -231,7 +239,7 @@ const styles = StyleSheet.create({
   },
   sectionSubtitle: {
     color: CERTIFICATE_COLORS.muted,
-    fontSize: 10,
-    lineHeight: 14,
+    fontSize: 11,
+    lineHeight: 15,
   },
 });

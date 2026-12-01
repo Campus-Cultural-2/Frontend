@@ -9,7 +9,7 @@ import {
 
 import { AppText as Text } from '@/components/ui/app-text';
 import { AppButton } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 
 type UnsavedChangesDialogProps = {
   cancelLabel?: string;
@@ -39,13 +39,13 @@ export function UnsavedChangesDialog({
           style={styles.dialog}
           useNativeDriver={Platform.OS !== 'web'}>
           <View style={styles.iconBox}>
-            <MaterialIcons name="warning" size={22} color={colors.text.primary} />
+            <MaterialIcons name="warning" size={iconSizes.xl} color={colors.text.primary} />
           </View>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.message}>{message}</Text>
 
           <AppButton label={cancelLabel} variant="primary" size="lg" fullWidth onPress={onCancel} style={styles.dialogAction} />
-          <AppButton label={confirmLabel} variant="outline" size="md" fullWidth onPress={onDiscard} style={styles.dialogActionSecondary} />
+          <AppButton label={confirmLabel} variant="outline" size="lg" fullWidth onPress={onDiscard} style={styles.dialogActionSecondary} />
         </Animatable.View>
       </View>
     </Modal>

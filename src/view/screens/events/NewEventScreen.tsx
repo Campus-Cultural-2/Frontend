@@ -13,14 +13,15 @@ import {
   ScrollView,
   StyleSheet,
   View,
+  useWindowDimensions,
 } from 'react-native';
-import type { TextInput as NativeTextInputInstance } from 'react-native';
+import type { TextInput as NativeTextInputInstance, TextInputProps } from 'react-native';
 import { DateType } from 'react-native-ui-datepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
-import { AppFieldLabel, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { AppButton, AppFieldLabel, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import EventCreationWizard from '@/src/view/screens/events/EventCreationWizard';
 import { AppToast } from '@/components/ui/app-toast';
 import { UnsavedChangesDialog } from '@/components/ui/unsaved-changes-dialog';
@@ -38,9 +39,15 @@ import {
 } from '@/src/lib/api/campus';
 import { clearAuthToken } from '@/src/lib/auth/token';
 import { CampusDatePicker } from '@/components/ui/campus-date-picker';
+import { CampusTimePickerModal } from '@/components/ui/campus-time-picker-modal';
+import { AttendanceModeSelector } from '@/components/ui/attendance-mode-selector';
 import {
   CAMPUS_TIME_ZONE,
+  formatCampusDateOnly,
   formatCampusDateTimeLabel,
+  formatCampusTimeOnly,
+  mergeCampusDateAndTime,
+  setCampusTime,
   toCampusDateTimeIso,
 } from '@/src/lib/datetime/campusTime';
 import { getEventImageBase64, getEventImageUri } from '@/src/lib/events/eventImage';
@@ -52,23 +59,7 @@ import { useAppToast } from '@/src/view/hooks/useAppToast';
 
 const DESCRIPTION_LIMIT = 500;
 
-const attendanceOptions: { description: string; label: string; value: AttendanceMode }[] = [
-  {
-    description: 'Todos os inscritos contam como presentes.',
-    label: 'Sem confirmação',
-    value: 'none',
-  },
-  {
-    description: 'Você confirma na lista ou lendo o QR code de cada aluno.',
-    label: 'Pelo professor',
-    value: 'professor',
-  },
-  {
-    description: 'O aluno lê o código do evento para confirmar.',
-    label: 'Pelo aluno',
-    value: 'student',
-  },
-];
+
 
 const certificateGroups: { description: string; label: string; value: HoursGroup }[] = [
   {
@@ -98,6 +89,7 @@ type EventForm = {
   endDateTime: string;
   place: string;
   description: string;
+  capacity: string;
 };
 
 const initialForm: EventForm = {
@@ -110,6 +102,7 @@ const initialForm: EventForm = {
   endDateTime: '',
   place: '',
   description: '',
+  capacity: '',
 };
 
 const requiredFields: (keyof Pick<EventForm, 'name' | 'dateTime' | 'endDateTime' | 'place' | 'description'>)[] = [
@@ -132,6 +125,8 @@ export default function NewEventScreen() {
 
 function ExistingEventEditorScreen() {
   const router = useRouter();
+  const { width: viewportWidth } = useWindowDimensions();
+  const stackDateTimeFields = viewportWidth < 420;
   const { eventId } = useLocalSearchParams<{ eventId?: string }>();
   const editingEventId = eventId ? Number(eventId) : null;
   const [form, setForm] = useState<EventForm>(initialForm);
@@ -141,6 +136,7 @@ function ExistingEventEditorScreen() {
   const [selectedEndDate, setSelectedEndDate] = useState<Date | null>(null);
   const [savedSelectedEndDate, setSavedSelectedEndDate] = useState<Date | null>(null);
   const [pickerTarget, setPickerTarget] = useState<'start' | 'end'>('start');
+  const [timePickerTarget, setTimePickerTarget] = useState<'start' | 'end' | null>(null);
   const [attendanceMode, setAttendanceMode] = useState<AttendanceMode>('none');
   const [savedAttendanceMode, setSavedAttendanceMode] = useState<AttendanceMode>('none');
   const [hasCertificate, setHasCertificate] = useState(false);
@@ -161,6 +157,7 @@ function ExistingEventEditorScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [isCheckingPermission, setIsCheckingPermission] = useState(true);
   const [hasEventPermission, setHasEventPermission] = useState(false);
+  const [subscribersCount, setSubscribersCount] = useState(0);
 
   const isEditing = Number.isFinite(editingEventId);
   const descriptionReachedLimit = form.description.length >= DESCRIPTION_LIMIT;
@@ -204,7 +201,7 @@ function ExistingEventEditorScreen() {
         const session = await getValidAuthSession();
         if (!isMounted) return;
 
-        if (session.payload.role !== 'professor') {
+        if (session.payload.role !== 'professor' && session.payload.role !== 'admin') {
           router.replace('/(tabs)/(main)/calendario' as never);
           return;
         }
@@ -242,7 +239,22 @@ function ExistingEventEditorScreen() {
       setIsLoadingEvent(true);
 
       try {
+        const session = await getValidAuthSession();
+        if (session.payload.role !== 'professor' && session.payload.role !== 'admin') {
+          router.replace('/(tabs)/(main)/calendario' as never);
+          return;
+        }
+
         const event = await getEvent(editingEventId);
+        if (event.user_id !== Number(session.payload.sub)) {
+          showToast({
+            message: 'Você só pode editar eventos criados pela sua conta.',
+            type: 'warning',
+          });
+          router.replace('/(tabs)/(main)/calendario' as never);
+          return;
+        }
+
         const nextDate = new Date(event.event_datetime);
         const nextEndDate = new Date(event.event_end_datetime);
         const nextForm = {
@@ -255,6 +267,7 @@ function ExistingEventEditorScreen() {
           endDateTime: formatDateTime(nextEndDate),
           place: event.event_location,
           description: event.description,
+          capacity: event.max_participants == null ? '' : String(event.max_participants),
         };
 
         setSelectedDate(nextDate);
@@ -274,6 +287,7 @@ function ExistingEventEditorScreen() {
         setSavedHoursGroup(eventHoursGroup);
         setForm(nextForm);
         setSavedForm(nextForm);
+        setSubscribersCount(event.subscribers_count ?? 0);
       } catch (error) {
         if (isAuthSessionError(error)) {
           await clearAuthToken();
@@ -377,46 +391,74 @@ function ExistingEventEditorScreen() {
     setIsDatePopoverVisible(true);
   }
 
-  function applyDateTimeSelection() {
+  function openTimePicker(target: 'start' | 'end') {
+    setTimePickerTarget(target);
+  }
+
+  function applyDateSelection() {
     if (pickerTarget === 'end') {
-      if (selectedDate && draftDate.getTime() <= selectedDate.getTime()) {
-        setErrors((current) => ({
-          ...current,
-          endDateTime: 'O encerramento precisa ser depois do início',
-        }));
-        showToast({
-          message: 'O horário de encerramento precisa ser depois do início.',
-          type: 'warning',
-        });
+      const currentEnd = selectedEndDate ?? new Date((selectedDate ?? new Date()).getTime() + 60 * 60 * 1000);
+      const nextEnd = mergeCampusDateAndTime(draftDate, currentEnd);
+      if (selectedDate && nextEnd.getTime() <= selectedDate.getTime()) {
+        setErrors((current) => ({ ...current, endDateTime: 'O encerramento precisa ser depois do início' }));
+        showToast({ message: 'O horário de encerramento precisa ser depois do início.', type: 'warning' });
         return;
       }
-
-      setSelectedEndDate(draftDate);
-      updateField('endDateTime', formatDateTime(draftDate));
+      setSelectedEndDate(nextEnd);
+      updateField('endDateTime', formatDateTime(nextEnd));
       setIsDatePopoverVisible(false);
       return;
     }
 
-    if (isDateInPast(draftDate)) {
-      setErrors((current) => ({
-        ...current,
-        dateTime: 'Escolha uma data e horário futuros',
-      }));
-      showToast({
-        message: 'O evento precisa ter data e horário futuros.',
-        type: 'warning',
-      });
+    const currentStart = selectedDate ?? new Date();
+    const nextStart = mergeCampusDateAndTime(draftDate, currentStart);
+    if (nextStart.getTime() <= Date.now()) {
+      setErrors((current) => ({ ...current, dateTime: 'Escolha uma data e horário futuros' }));
+      showToast({ message: 'O evento precisa ter data e horário futuros.', type: 'warning' });
       return;
     }
 
-    setSelectedDate(draftDate);
-    updateField('dateTime', formatDateTime(draftDate));
-    if (selectedEndDate && selectedEndDate.getTime() <= draftDate.getTime()) {
-      // O inicio passou do fim antigo: o fim precisa ser escolhido de novo.
+    setSelectedDate(nextStart);
+    updateField('dateTime', formatDateTime(nextStart));
+    if (selectedEndDate && selectedEndDate.getTime() <= nextStart.getTime()) {
       setSelectedEndDate(null);
       updateField('endDateTime', '');
     }
     setIsDatePopoverVisible(false);
+  }
+
+  function applyTimeSelection(hours: number, minutes: number) {
+    if (!timePickerTarget) return;
+    const target = timePickerTarget;
+    const currentValue = target === 'start'
+      ? selectedDate ?? new Date()
+      : selectedEndDate ?? new Date((selectedDate ?? new Date()).getTime() + 60 * 60 * 1000);
+    const nextValue = setCampusTime(currentValue, hours, minutes);
+
+    if (target === 'start') {
+      if (nextValue.getTime() <= Date.now()) {
+        setErrors((current) => ({ ...current, dateTime: 'Escolha um horário futuro' }));
+        showToast({ message: 'O início do evento precisa estar no futuro.', type: 'warning' });
+        return;
+      }
+      if (selectedEndDate && nextValue.getTime() >= selectedEndDate.getTime()) {
+        setErrors((current) => ({ ...current, dateTime: 'O início precisa ser antes do encerramento' }));
+        showToast({ message: 'O início precisa ser antes do encerramento.', type: 'warning' });
+        return;
+      }
+      setSelectedDate(nextValue);
+      updateField('dateTime', formatDateTime(nextValue));
+    } else {
+      if (selectedDate && nextValue.getTime() <= selectedDate.getTime()) {
+        setErrors((current) => ({ ...current, endDateTime: 'O encerramento precisa ser depois do início' }));
+        showToast({ message: 'O encerramento precisa ser depois do início.', type: 'warning' });
+        return;
+      }
+      setSelectedEndDate(nextValue);
+      updateField('endDateTime', formatDateTime(nextValue));
+    }
+
+    setTimePickerTarget(null);
   }
 
   function validateForm() {
@@ -427,6 +469,18 @@ function ExistingEventEditorScreen() {
         nextErrors[field] = 'Campo obrigatório';
       }
     });
+
+    const capacityText = form.capacity.trim();
+    if (!capacityText) {
+      nextErrors.capacity = 'Informe o limite de participantes.';
+    } else {
+      const capacity = Number(capacityText);
+      if (!Number.isInteger(capacity) || capacity <= 0) {
+        nextErrors.capacity = 'Informe um limite inteiro maior que zero.';
+      } else if (capacity < subscribersCount) {
+        nextErrors.capacity = `O limite não pode ser menor que os ${subscribersCount} inscritos atuais.`;
+      }
+    }
 
     if (!selectedDate || Number.isNaN(selectedDate.getTime())) {
       nextErrors.dateTime = 'Escolha uma data e horário válidos';
@@ -447,7 +501,7 @@ function ExistingEventEditorScreen() {
   async function saveEvent() {
     if (!validateForm()) {
       showToast({
-        message: 'Preencha todos os campos obrigatórios antes de salvar.',
+        message: 'Revise os campos destacados antes de salvar.',
         type: 'warning',
       });
       return;
@@ -482,6 +536,7 @@ function ExistingEventEditorScreen() {
       if (isEditing && editingEventId !== null) {
         const updatePayload: EventUpdateIn = {
           ...payload,
+          max_participants: Number(form.capacity.trim()),
           has_certificate: hasCertificate,
           workload_hours: hasCertificate ? parsedWorkloadHours : null,
           hours_group: hasCertificate ? hoursGroup : null,
@@ -596,6 +651,7 @@ function ExistingEventEditorScreen() {
     setSavedHoursGroup('group_1');
     setDraftDate(new Date());
     setIsDatePopoverVisible(false);
+    setTimePickerTarget(null);
     setErrors({});
   }
 
@@ -609,6 +665,7 @@ function ExistingEventEditorScreen() {
     setHoursGroup(savedHoursGroup);
     setDraftDate(savedSelectedDate ?? new Date());
     setIsDatePopoverVisible(false);
+    setTimePickerTarget(null);
     setErrors({});
   }
 
@@ -666,7 +723,7 @@ function ExistingEventEditorScreen() {
                 requestLeave(() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/(main)/calendario' as never)))
               }
               style={styles.backButton}>
-              <MaterialIcons name="arrow-back" size={20} color={colors.brand.primary} />
+              <MaterialIcons name="arrow-back" size={iconSizes.lg} color={colors.brand.primary} />
               <Text style={styles.backText}>Voltar</Text>
             </Pressable>
           </Animatable.View>
@@ -698,7 +755,7 @@ function ExistingEventEditorScreen() {
                 <Image source={{ uri: form.imageUri }} style={styles.previewImage} contentFit="cover" />
               ) : (
                 <View style={styles.uploadPlaceholder}>
-                  <MaterialIcons name="image" size={36} color="#A6A6A6" />
+                  <MaterialIcons name="image" size={iconSizes.display} color="#A6A6A6" />
                   <Text style={styles.uploadTitle}>Banner do evento</Text>
                   <Text style={styles.uploadHint}>Recomendado: 1920x820px</Text>
                   <View style={styles.uploadButton}>
@@ -720,7 +777,7 @@ function ExistingEventEditorScreen() {
                 disabled={isSaving}
                 onPress={removeImage}
                 style={styles.removeImageButton}>
-                <MaterialIcons name="delete-outline" size={15} color={colors.status.danger} />
+                <MaterialIcons name="delete-outline" size={iconSizes.sm} color={colors.status.danger} />
                 <Text style={styles.removeImageText}>Remover imagem</Text>
               </Pressable>
             </View>
@@ -740,60 +797,83 @@ function ExistingEventEditorScreen() {
               value={form.name}
             />
 
-            <LabeledInput
-              active={isDatePopoverVisible}
-              editable={false}
-              error={errors.dateTime}
-              label="Início do evento"
-              onPress={openDatePicker}
-              onPressIcon={openDatePicker}
-              onChangeText={(value) => updateField('dateTime', value)}
-              placeholder="15 AGO · 09:00"
-              rightIcon="calendar-today"
-              value={form.dateTime}
-            />
+            <View style={[styles.dateTimeFields, stackDateTimeFields && styles.dateTimeFieldsStacked]}>
+              <View style={[styles.dateTimeField, stackDateTimeFields && styles.dateTimeFieldStacked]}>
+                <LabeledInput
+                  active={isDatePopoverVisible && pickerTarget === 'start'}
+                  editable={false}
+                  error={errors.dateTime}
+                  label="Data de início"
+                  onPress={openDatePicker}
+                  onPressIcon={openDatePicker}
+                  onChangeText={() => undefined}
+                  placeholder="Selecione a data"
+                  rightIcon="event"
+                  value={selectedDate ? formatCampusDateOnly(selectedDate) : ''}
+                />
+              </View>
+              <View style={[styles.dateTimeField, stackDateTimeFields && styles.dateTimeFieldStacked]}>
+                <LabeledInput
+                  editable={false}
+                  label="Horário de início"
+                  onPress={() => openTimePicker('start')}
+                  onPressIcon={() => openTimePicker('start')}
+                  onChangeText={() => undefined}
+                  placeholder="00:00"
+                  rightIcon="schedule"
+                  value={selectedDate ? formatCampusTimeOnly(selectedDate) : ''}
+                />
+              </View>
+            </View>
+            <View style={[styles.dateTimeFields, stackDateTimeFields && styles.dateTimeFieldsStacked]}>
+              <View style={[styles.dateTimeField, stackDateTimeFields && styles.dateTimeFieldStacked]}>
+                <LabeledInput
+                  active={isDatePopoverVisible && pickerTarget === 'end'}
+                  editable={false}
+                  error={errors.endDateTime}
+                  label="Data de encerramento"
+                  onPress={openEndDatePicker}
+                  onPressIcon={openEndDatePicker}
+                  onChangeText={() => undefined}
+                  placeholder="Selecione a data"
+                  rightIcon="event-available"
+                  value={selectedEndDate ? formatCampusDateOnly(selectedEndDate) : ''}
+                />
+              </View>
+              <View style={[styles.dateTimeField, stackDateTimeFields && styles.dateTimeFieldStacked]}>
+                <LabeledInput
+                  editable={false}
+                  label="Horário de encerramento"
+                  onPress={() => openTimePicker('end')}
+                  onPressIcon={() => openTimePicker('end')}
+                  onChangeText={() => undefined}
+                  placeholder="00:00"
+                  rightIcon="schedule"
+                  value={selectedEndDate ? formatCampusTimeOnly(selectedEndDate) : ''}
+                />
+              </View>
+            </View>
 
             <LabeledInput
-              active={isDatePopoverVisible && pickerTarget === 'end'}
-              editable={false}
-              error={errors.endDateTime}
-              label="Encerramento do evento"
-              onPress={openEndDatePicker}
-              onPressIcon={openEndDatePicker}
-              onChangeText={(value) => updateField('endDateTime', value)}
-              placeholder="15 AGO · 11:00"
-              rightIcon="schedule"
-              value={form.endDateTime}
+              error={errors.capacity}
+              keyboardType="number-pad"
+              label="Limite de participantes"
+              onChangeText={(value) => updateField('capacity', value.replace(/[^0-9]/g, ''))}
+              placeholder="Ex.: 120"
+              required
+              value={form.capacity}
             />
+            <Text style={styles.capacityHint}>
+              {subscribersCount > 0
+                ? `${subscribersCount} ${subscribersCount === 1 ? 'pessoa está inscrita' : 'pessoas estão inscritas'}. O limite não pode ser menor que esse total.`
+                : 'Informe um número inteiro maior que zero. O limite não pode ser menor que a quantidade de inscritos.'}
+            </Text>
 
             <View>
               <View style={styles.labelRow}>
                 <Text style={styles.label}>Confirmação de presença</Text>
               </View>
-              <View accessibilityRole="radiogroup" accessibilityLabel="Confirmação de presença" style={styles.attendanceOptions}>
-                {attendanceOptions.map((option) => {
-                  const selected = option.value === attendanceMode;
-
-                  return (
-                    <Pressable
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected }}
-                      key={option.value}
-                      onPress={() => setAttendanceMode(option.value)}
-                      style={[styles.attendanceOption, selected ? styles.attendanceOptionSelected : null]}>
-                      <View style={styles.attendanceOptionCopy}>
-                        <Text style={styles.attendanceOptionLabel}>{option.label}</Text>
-                        <Text style={styles.attendanceOptionDescription}>{option.description}</Text>
-                      </View>
-                      <MaterialIcons
-                        name={selected ? 'radio-button-checked' : 'radio-button-unchecked'}
-                        size={20}
-                        color={selected ? colors.brand.emphasis : colors.text.muted}
-                      />
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <AttendanceModeSelector value={attendanceMode} onChange={setAttendanceMode} />
             </View>
 
             <View style={styles.certificateSettings}>
@@ -928,47 +1008,36 @@ function ExistingEventEditorScreen() {
             duration={420}
             style={styles.actions}
             useNativeDriver={Platform.OS !== 'web'}>
-            <Pressable
-              accessibilityRole="button"
+            <AppButton
+              label={isEditing ? 'Atualizar evento' : 'Salvar evento'}
+              variant="primary"
+              size="lg"
+              fullWidth
               disabled={isSaving || isLoadingEvent}
+              loading={isSaving}
+              icon={!isSaving ? <MaterialIcons name="event-available" size={iconSizes.md} color={colors.text.primary} /> : undefined}
               onPress={saveEvent}
-              style={[styles.saveButton, isSaving || isLoadingEvent ? styles.saveButtonDisabled : null]}>
-              {isSaving ? (
-                <ActivityIndicator color={colors.text.primary} />
-              ) : (
-                <MaterialIcons name="event-available" size={18} color={colors.text.primary} />
-              )}
-              <Text style={styles.saveButtonText}>
-                {isEditing ? 'Atualizar Evento' : 'Salvar Evento'}
-              </Text>
-            </Pressable>
+            />
 
-            <Pressable
-              accessibilityRole="button"
+            <AppButton
+              label="Descartar rascunho"
+              variant="ghost"
+              size="sm"
+              fullWidth
               disabled={!hasDraft || isSaving || isEditing}
               onPress={discardDraft}
-              style={[
-                styles.discardButton,
-                !hasDraft || isSaving || isEditing ? styles.discardButtonDisabled : null,
-              ]}>
-              <Text
-                style={[
-                  styles.discardText,
-                  !hasDraft || isSaving || isEditing ? styles.discardTextDisabled : null,
-                ]}>
-                Descartar Rascunho
-              </Text>
-            </Pressable>
+            />
 
             {isEditing ? (
-              <Pressable
-                accessibilityRole="button"
+              <AppButton
+                label="Excluir evento"
+                variant="danger"
+                size="md"
+                fullWidth
                 disabled={isSaving || isLoadingEvent}
+                icon={<MaterialIcons name="delete-outline" size={iconSizes.md} color={colors.status.danger} />}
                 onPress={() => setIsDeleteDialogVisible(true)}
-                style={[styles.deleteButton, isSaving || isLoadingEvent ? styles.discardButtonDisabled : null]}>
-                <MaterialIcons name="delete-outline" size={16} color={colors.status.danger} />
-                <Text style={styles.deleteText}>Excluir Evento</Text>
-              </Pressable>
+              />
             ) : null}
           </Animatable.View>
         </ScrollView>
@@ -987,14 +1056,14 @@ function ExistingEventEditorScreen() {
             useNativeDriver={Platform.OS !== 'web'}>
             <View style={styles.popoverHeader}>
               <Text style={styles.popoverTitle}>
-                {pickerTarget === 'end' ? 'Encerramento' : 'Data e horário'}
+                {pickerTarget === 'end' ? 'Data de encerramento' : 'Data de início'}
               </Text>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Fechar seletor"
                 onPress={() => setIsDatePopoverVisible(false)}
                 hitSlop={10}>
-                <MaterialIcons name="close" size={22} color={colors.text.secondary} />
+                <MaterialIcons name="close" size={iconSizes.lg} color={colors.text.secondary} />
               </Pressable>
             </View>
             <CampusDatePicker
@@ -1005,9 +1074,7 @@ function ExistingEventEditorScreen() {
               minDate={minimumSelectableDate}
               onChange={(params) => handlePickerChange(params.date)}
               startYear={new Date().getFullYear()}
-              timePicker
               timeZone={CAMPUS_TIME_ZONE}
-              use12Hours={false}
             />
             <View style={styles.popoverActions}>
               <Pressable
@@ -1018,7 +1085,7 @@ function ExistingEventEditorScreen() {
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                onPress={applyDateTimeSelection}
+                onPress={applyDateSelection}
                 style={styles.popoverConfirmButton}>
                 <Text style={styles.popoverConfirmText}>Aplicar</Text>
               </Pressable>
@@ -1026,6 +1093,18 @@ function ExistingEventEditorScreen() {
           </Animatable.View>
         </View>
       </Modal>
+
+      <CampusTimePickerModal
+        initialValue={formatCampusTimeOnly(
+          timePickerTarget === 'end'
+            ? selectedEndDate ?? new Date((selectedDate ?? new Date()).getTime() + 60 * 60 * 1000)
+            : selectedDate ?? new Date(),
+        )}
+        onClose={() => setTimePickerTarget(null)}
+        onConfirm={applyTimeSelection}
+        title={timePickerTarget === 'end' ? 'Horário de encerramento' : 'Horário de início'}
+        visible={timePickerTarget !== null}
+      />
 
       <UnsavedChangesDialog
         visible={Boolean(pendingNavigation)}
@@ -1050,7 +1129,9 @@ type LabeledInputProps = {
   active?: boolean;
   editable?: boolean;
   error?: string;
+  keyboardType?: TextInputProps['keyboardType'];
   label: string;
+  required?: boolean;
   onChangeText: (value: string) => void;
   onPress?: () => void;
   onPressIcon?: () => void;
@@ -1063,7 +1144,9 @@ function LabeledInput({
   active = false,
   editable = true,
   error,
+  keyboardType = 'default',
   label,
+  required = true,
   onChangeText,
   onPress,
   onPressIcon,
@@ -1077,28 +1160,35 @@ function LabeledInput({
 
   return (
     <View>
-      <AppFieldLabel label={label} required style={styles.sharedFieldLabel} />
+      <AppFieldLabel label={label} required={required} style={styles.sharedFieldLabel} />
       <Pressable
+        accessibilityRole={onPress ? 'button' : undefined}
         onPress={onPress ?? (() => inputRef.current?.focus())}
         style={[
           styles.inputShell,
           isActive ? styles.inputFocused : null,
           error ? styles.inputError : null,
         ]}>
-        <TextInput
-          ref={inputRef}
-          editable={editable}
-          onChangeText={onChangeText}
-          onBlur={() => setIsFocused(false)}
-          onFocus={() => setIsFocused(true)}
-          placeholder={placeholder}
-          placeholderTextColor="#C7C9CE"
-          style={[styles.textInput, { pointerEvents: editable ? 'auto' : 'none' }]}
-          value={value}
-        />
+        {editable ? (
+          <TextInput
+            ref={inputRef}
+            keyboardType={keyboardType}
+            onChangeText={onChangeText}
+            onBlur={() => setIsFocused(false)}
+            onFocus={() => setIsFocused(true)}
+            placeholder={placeholder}
+            placeholderTextColor="#C7C9CE"
+            style={styles.textInput}
+            value={value}
+          />
+        ) : (
+          <Text numberOfLines={1} style={[styles.textValue, !value ? styles.inputPlaceholder : null]}>
+            {value || placeholder}
+          </Text>
+        )}
         {rightIcon ? (
           <Pressable accessibilityRole="button" onPress={onPressIcon} hitSlop={10}>
-            <MaterialIcons name={rightIcon} size={20} color="#9CA3AF" />
+            <MaterialIcons name={rightIcon} size={iconSizes.lg} color="#9CA3AF" />
           </Pressable>
         ) : null}
       </Pressable>
@@ -1160,7 +1250,8 @@ function areEventFormsEqual(left: EventForm, right: EventForm) {
     left.dateTime === right.dateTime &&
     left.endDateTime === right.endDateTime &&
     left.place === right.place &&
-    left.description === right.description
+    left.description === right.description &&
+    left.capacity === right.capacity
   );
 }
 
@@ -1223,7 +1314,7 @@ const styles = StyleSheet.create({
   },
   uploadHint: {
     color: '#A0A0A0',
-    fontSize: 10,
+    fontSize: 11,
     marginBottom: 8,
   },
   uploadButton: {
@@ -1237,7 +1328,7 @@ const styles = StyleSheet.create({
   },
   uploadButtonText: {
     color: '#2A2A2A',
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
     textTransform: 'uppercase',
   },
@@ -1267,7 +1358,7 @@ const styles = StyleSheet.create({
   },
   removeImageText: {
     color: colors.status.danger,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
     letterSpacing: 0.8,
     textTransform: 'uppercase',
@@ -1321,8 +1412,8 @@ const styles = StyleSheet.create({
   popoverCancelButton: {
     alignItems: 'center',
     backgroundColor: '#ECEDEF',
-    borderRadius: 6,
-    height: 42,
+    borderRadius: 12,
+    height: 44,
     justifyContent: 'center',
     minWidth: 104,
     paddingHorizontal: 16,
@@ -1337,8 +1428,8 @@ const styles = StyleSheet.create({
   popoverConfirmButton: {
     alignItems: 'center',
     backgroundColor: colors.brand.primary,
-    borderRadius: 6,
-    height: 42,
+    borderRadius: 12,
+    height: 44,
     justifyContent: 'center',
     minWidth: 104,
     paddingHorizontal: 16,
@@ -1355,14 +1446,37 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 16,
   },
+  dateTimeFields: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    width: '100%',
+  },
+  dateTimeFieldsStacked: {
+    flexDirection: 'column',
+  },
+  dateTimeField: {
+    flex: 1,
+    minWidth: 0,
+  },
+  dateTimeFieldStacked: {
+    alignSelf: 'stretch',
+    flexBasis: 'auto',
+    flexGrow: 0,
+    flexShrink: 0,
+    width: '100%',
+  },
+  capacityHint: {
+    color: colors.text.secondary,
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: -4,
+  },
   labelRow: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: 4,
     marginBottom: 8,
-  },
-  attendanceOptions: {
-    gap: 8,
   },
   certificateSettings: {
     backgroundColor: colors.neutral.white,
@@ -1415,7 +1529,7 @@ const styles = StyleSheet.create({
   },
   certificateFieldLabel: {
     color: '#535B64',
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
     marginBottom: 7,
   },
@@ -1430,7 +1544,11 @@ const styles = StyleSheet.create({
     color: colors.text.heading,
     flex: 1,
     fontSize: 13,
-    height: 44,
+    height: 42,
+    includeFontPadding: false,
+    lineHeight: 18,
+    paddingVertical: 0,
+    textAlignVertical: 'center',
   },
   certificateWorkloadSuffix: {
     color: colors.text.muted,
@@ -1460,7 +1578,7 @@ const styles = StyleSheet.create({
   },
   certificateGroupDescription: {
     color: colors.text.muted,
-    fontSize: 10,
+    fontSize: 11,
     lineHeight: 14,
     marginTop: 3,
   },
@@ -1487,21 +1605,15 @@ const styles = StyleSheet.create({
     borderColor: colors.brand.primary,
     borderWidth: 1.5,
   },
-  attendanceOptionCopy: { flex: 1, gap: 3 },
   attendanceOptionLabel: {
     color: colors.text.heading,
     fontSize: 13,
     fontWeight: '600',
   },
-  attendanceOptionDescription: {
-    color: colors.text.secondary,
-    fontSize: 11,
-    lineHeight: 16,
-  },
   sharedFieldLabel: { marginBottom: 8 },
   label: {
     color: '#2B2B2B',
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
     letterSpacing: 0.8,
     textTransform: 'uppercase',
@@ -1515,7 +1627,10 @@ const styles = StyleSheet.create({
     ...appSurfaceStyles.input,
     alignItems: 'center',
     flexDirection: 'row',
+    height: 48,
+    justifyContent: 'center',
     minHeight: 48,
+    paddingVertical: 0,
   },
   inputFocused: {
     backgroundColor: colors.brand.soft,
@@ -1524,10 +1639,21 @@ const styles = StyleSheet.create({
   textInput: {
     color: colors.text.primary,
     flex: 1,
-    fontSize: 16,
-    minHeight: 44,
+    fontSize: 14,
+    height: 46,
+    includeFontPadding: false,
+    lineHeight: 20,
     paddingHorizontal: 0,
-    paddingVertical: 8,
+    paddingVertical: 0,
+    textAlignVertical: 'center',
+  },
+  textValue: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  inputPlaceholder: {
+    color: '#C7C9CE',
   },
   descriptionInput: {
     ...appSurfaceStyles.input,
@@ -1573,63 +1699,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   actions: {
-    gap: 14,
-    marginTop: 46,
-  },
-  saveButton: {
-    alignItems: 'center',
-    backgroundColor: colors.brand.primary,
-    borderRadius: 7,
-    flexDirection: 'row',
     gap: 12,
-    height: 64,
-    justifyContent: 'center',
-    boxShadow: '0px 8px 14px rgba(198, 143, 0, 0.18)',
-    elevation: 8,
-  },
-  saveButtonDisabled: {
-    opacity: 0.7,
-  },
-  saveButtonText: {
-    color: colors.text.primary,
-    fontSize: 14,
-    fontWeight: '900',
-    letterSpacing: 4,
-    textTransform: 'uppercase',
-  },
-  discardButton: {
-    alignItems: 'center',
-    backgroundColor: colors.neutral.white,
-    height: 34,
-    justifyContent: 'center',
-  },
-  deleteButton: {
-    alignItems: 'center',
-    backgroundColor: '#FEE4E2',
-    borderRadius: 6,
-    flexDirection: 'row',
-    gap: 8,
-    height: 42,
-    justifyContent: 'center',
-  },
-  discardButtonDisabled: {
-    opacity: 0.52,
-  },
-  discardText: {
-    color: '#8D929A',
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-  },
-  discardTextDisabled: {
-    color: '#B8BCC3',
-  },
-  deleteText: {
-    color: colors.status.danger,
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
+    marginTop: 32,
   },
 });

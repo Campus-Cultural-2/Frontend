@@ -11,7 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text } from '@/components/ui/app-text';
 import { appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { getEvent, getValidAuthSession, isAuthSessionError, listSubscribedEvents } from '@/src/lib/api/campus';
 import type { CampusEvent } from '@/src/lib/api/schemas';
 import { clearAuthToken } from '@/src/lib/auth/token';
@@ -115,7 +115,7 @@ export default function CertificateEventDetailsScreen() {
             <View style={styles.certificateCard}>
               <View style={styles.certificateCardTop}>
                 <View style={styles.certificateIcon}>
-                  <MaterialIcons name="card-membership" size={20} color={colors.text.primary} />
+                  <MaterialIcons name="card-membership" size={iconSizes.lg} color={colors.text.primary} />
                 </View>
                 <CertificateStatusPill label={event.has_certificate ? 'Previsto' : 'Não oferece'} tone={event.has_certificate ? 'warning' : 'neutral'} />
               </View>
@@ -161,7 +161,7 @@ export default function CertificateEventDetailsScreen() {
 function DetailRow({ icon, label, value }: { icon: keyof typeof MaterialIcons.glyphMap; label: string; value: string }) {
   return (
     <View style={styles.detailRow}>
-      <MaterialIcons name={icon} size={18} color="#737B84" />
+      <MaterialIcons name={icon} size={iconSizes.md} color="#737B84" />
       <View style={styles.detailCopy}>
         <Text style={styles.detailLabel}>{label}</Text>
         <Text style={styles.detailValue}>{value}</Text>
@@ -196,19 +196,19 @@ const styles = StyleSheet.create({
     ...appLayoutStyles.content, paddingBottom: 30 },
   heroCard: { backgroundColor: colors.text.heading, borderRadius: 12, marginBottom: 12, padding: 16 },
   heroTop: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
-  heroDate: { color: CERTIFICATE_COLORS.primary, fontSize: 9, fontWeight: '900', textTransform: 'uppercase' },
+  heroDate: { color: CERTIFICATE_COLORS.primary, fontSize: 10, fontWeight: '900', textTransform: 'uppercase' },
   heroTitle: { color: colors.neutral.white, fontSize: 20, fontWeight: '900', lineHeight: 24, marginTop: 28 },
   heroAccent: { backgroundColor: CERTIFICATE_COLORS.primary, borderRadius: 3, height: 4, marginTop: 9, width: 42 },
-  heroDescription: { color: '#D0D2D4', fontSize: 10, lineHeight: 16, marginTop: 12 },
+  heroDescription: { color: '#D0D2D4', fontSize: 12, lineHeight: 18, marginTop: 12 },
   detailsCard: { ...appSurfaceStyles.card, marginBottom: 12, paddingHorizontal: 16 },
   detailRow: { alignItems: 'center', borderBottomColor: colors.border.default, borderBottomWidth: 1, flexDirection: 'row', gap: 10, paddingVertical: 13 },
   detailCopy: { flex: 1, gap: 3 },
-  detailLabel: { color: '#8B929A', fontSize: 8 },
-  detailValue: { color: colors.text.heading, fontSize: 10, fontWeight: '700' },
+  detailLabel: { color: '#8B929A', fontSize: 10, fontWeight: '600' },
+  detailValue: { color: colors.text.heading, fontSize: 12, fontWeight: '700' },
   certificateCard: { backgroundColor: '#FFF1D1', borderRadius: 10, marginBottom: 13, padding: 14 },
   certificateCardTop: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
   certificateIcon: { alignItems: 'center', backgroundColor: CERTIFICATE_COLORS.primary, borderRadius: 8, height: 34, justifyContent: 'center', width: 34 },
   certificateTitle: { color: '#493916', fontSize: 13, fontWeight: '900', marginTop: 10 },
-  certificateDescription: { color: '#6F5B32', fontSize: 10, lineHeight: 15, marginTop: 5 },
-  certificateFootnote: { color: '#927A4C', fontSize: 8, lineHeight: 12, marginTop: 7 },
+  certificateDescription: { color: '#6F5B32', fontSize: 12, lineHeight: 18, marginTop: 5 },
+  certificateFootnote: { color: '#927A4C', fontSize: 10, lineHeight: 15, marginTop: 7 },
 });

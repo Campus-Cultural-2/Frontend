@@ -3,7 +3,6 @@ import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Animatable from 'react-native-animatable';
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -16,8 +15,8 @@ import { DateType } from 'react-native-ui-datepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
-import { appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { AppButton, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { AppToast } from '@/components/ui/app-toast';
 import { isEmailNotVerifiedError, login, registerUser, UserRole } from '@/src/lib/api/campus';
 import { setPendingEmailVerification } from '@/src/lib/auth/pendingEmailVerification';
@@ -63,7 +62,7 @@ export default function RegisterScreen() {
 
   const isStudent = form.role === 'student';
   const birthDateLabel = useMemo(
-    () => (form.birthDate ? formatDisplayDate(form.birthDate) : '31/01/1998'),
+    () => (form.birthDate ? formatDisplayDate(form.birthDate) : 'DD/MM/AAAA'),
     [form.birthDate],
   );
 
@@ -238,7 +237,7 @@ export default function RegisterScreen() {
               accessibilityLabel="Voltar"
               onPress={() => (router.canGoBack() ? router.back() : router.replace('/login' as never))}
               style={styles.backButton}>
-              <MaterialIcons name="arrow-back" size={22} color={colors.brand.primary} />
+              <MaterialIcons name="arrow-back" size={iconSizes.lg} color={colors.brand.primary} />
               <Text style={styles.backText}>Voltar</Text>
             </Pressable>
           </Animatable.View>
@@ -325,7 +324,7 @@ export default function RegisterScreen() {
                   showBirthPicker ? styles.inputFocused : null,
                   errors.birthDate ? styles.inputError : null,
                 ]}>
-                <MaterialIcons name="calendar-today" size={20} color="#7C8794" />
+                <MaterialIcons name="calendar-today" size={iconSizes.lg} color="#7C8794" />
                 <Text style={[styles.dateText, form.birthDate ? styles.dateTextFilled : null]}>
                   {birthDateLabel}
                 </Text>
@@ -357,14 +356,16 @@ export default function RegisterScreen() {
           </Animatable.View>
 
           <Animatable.View animation="fadeInUp" delay={220} duration={420} useNativeDriver={Platform.OS !== 'web'}>
-            <Pressable
-              accessibilityRole="button"
+            <AppButton
+              label="Cadastrar"
+              variant="primary"
+              size="lg"
+              fullWidth
+              loading={isSaving}
               disabled={isSaving}
               onPress={handleRegister}
-              style={[styles.submitButton, isSaving ? styles.submitButtonDisabled : null]}>
-              {isSaving ? <ActivityIndicator color={colors.text.primary} /> : null}
-              <Text style={styles.submitButtonText}>Cadastrar</Text>
-            </Pressable>
+              style={styles.submitButton}
+            />
           </Animatable.View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -387,7 +388,7 @@ export default function RegisterScreen() {
                 accessibilityLabel="Fechar seletor"
                 onPress={() => setShowBirthPicker(false)}
                 hitSlop={10}>
-                <MaterialIcons name="close" size={22} color={colors.text.secondary} />
+                <MaterialIcons name="close" size={iconSizes.lg} color={colors.text.secondary} />
               </Pressable>
             </View>
             <CampusDatePicker
@@ -474,7 +475,7 @@ function FormInput({
           isFocused ? styles.inputFocused : null,
           error ? styles.inputError : null,
         ]}>
-        <MaterialIcons name={icon} size={20} color="#7C8794" />
+        <MaterialIcons name={icon} size={iconSizes.lg} color="#7C8794" />
         <TextInput
           autoCapitalize={autoCapitalize}
           keyboardType={keyboardType}
@@ -534,14 +535,15 @@ const styles = StyleSheet.create({
     ...appLayoutStyles.authContent,
     flexGrow: 1,
     paddingHorizontal: 24,
-    paddingTop: 24,
-    paddingBottom: 48,
+    paddingTop: 20,
+    paddingBottom: 36,
+    justifyContent: 'flex-start',
   },
   backButton: {
     alignItems: 'center',
     alignSelf: 'flex-start',
     flexDirection: 'row',
-    gap: 18,
+    gap: 8,
     minHeight: 38,
   },
   backText: {
@@ -550,16 +552,18 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   roleSelector: {
-    backgroundColor: colors.neutral.white,
-    borderRadius: 7,
+    backgroundColor: colors.surface.card,
+    borderColor: colors.border.default,
+    borderRadius: 12,
+    borderWidth: 1,
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 44,
-    padding: 6,
+    gap: 4,
+    marginTop: 28,
+    padding: 4,
   },
   roleButton: {
     alignItems: 'center',
-    borderRadius: 5,
+    borderRadius: 9,
     flex: 1,
     height: 42,
     justifyContent: 'center',
@@ -570,23 +574,23 @@ const styles = StyleSheet.create({
   roleButtonText: {
     color: '#737373',
     fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 1,
+    fontWeight: '700',
+    letterSpacing: 0.4,
     textTransform: 'uppercase',
   },
   roleButtonTextActive: {
     color: colors.text.primary,
   },
   form: {
-    gap: 3,
-    marginTop: 34,
+    gap: 8,
+    marginTop: 24,
   },
   label: {
     color: '#1F1F1F',
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 1.2,
-    marginBottom: 8,
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    marginBottom: 6,
     textTransform: 'uppercase',
   },
   inputCard: {
@@ -594,8 +598,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 12,
     flexDirection: 'row',
-    gap: 16,
-    minHeight: 56,
+    gap: 12,
+    minHeight: 48,
     paddingHorizontal: 16,
     boxShadow: '0px 12px 18px rgba(0, 0, 0, 0.03)',
     elevation: 1,
@@ -610,21 +614,22 @@ const styles = StyleSheet.create({
   input: {
     color: '#1F2937',
     flex: 1,
-    fontSize: 15,
-    minHeight: 54,
+    fontSize: 14,
+    minHeight: 48,
     paddingHorizontal: 0,
   },
   dateText: {
     color: '#7C8794',
     flex: 1,
-    fontSize: 15,
+    fontSize: 14,
   },
   dateTextFilled: {
     color: '#1F2937',
   },
   errorText: {
     color: colors.status.dangerStrong,
-    fontSize: 11,
+    fontSize: 12,
+    lineHeight: 17,
     minHeight: 18,
     paddingTop: 4,
   },
@@ -632,25 +637,7 @@ const styles = StyleSheet.create({
     opacity: 0,
   },
   submitButton: {
-    alignItems: 'center',
-    backgroundColor: colors.brand.primary,
-    borderRadius: 3,
-    flexDirection: 'row',
-    gap: 10,
-    height: 60,
-    justifyContent: 'center',
-    marginTop: 28,
-    boxShadow: '0px 10px 18px rgba(198, 143, 0, 0.16)',
-    elevation: 5,
-  },
-  submitButtonDisabled: {
-    opacity: 0.72,
-  },
-  submitButtonText: {
-    color: '#3F3300',
-    fontSize: 15,
-    fontWeight: '900',
-    textTransform: 'uppercase',
+    marginTop: 20,
   },
   modalOverlay: {
     alignItems: 'center',
@@ -686,8 +673,8 @@ const styles = StyleSheet.create({
   popoverCancelButton: {
     alignItems: 'center',
     backgroundColor: '#ECEDEF',
-    borderRadius: 6,
-    height: 42,
+    borderRadius: 12,
+    height: 44,
     justifyContent: 'center',
     minWidth: 104,
     paddingHorizontal: 16,
@@ -702,8 +689,8 @@ const styles = StyleSheet.create({
   popoverConfirmButton: {
     alignItems: 'center',
     backgroundColor: colors.brand.primary,
-    borderRadius: 6,
-    height: 42,
+    borderRadius: 12,
+    height: 44,
     justifyContent: 'center',
     minWidth: 104,
     paddingHorizontal: 16,

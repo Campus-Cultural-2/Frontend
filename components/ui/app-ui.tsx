@@ -195,7 +195,14 @@ export function AppPageHeader({
     <View style={[styles.pageHeader, style]}>
       {leading ? <View style={styles.pageHeaderLeading}>{leading}</View> : <View style={styles.pageHeaderLeadingPlaceholder} />}
       <View style={styles.pageHeaderCopy}>
-        <AppText numberOfLines={2} ellipsizeMode="tail" style={styles.pageHeaderTitle}>{title}</AppText>
+        <AppText
+          numberOfLines={2}
+          ellipsizeMode="tail"
+          adjustsFontSizeToFit
+          minimumFontScale={0.86}
+          style={styles.pageHeaderTitle}>
+          {title}
+        </AppText>
         {subtitle ? <AppText numberOfLines={1} ellipsizeMode="tail" style={styles.pageHeaderSubtitle}>{subtitle}</AppText> : null}
       </View>
       {action ? <View style={styles.pageHeaderAction}>{action}</View> : <View style={styles.pageHeaderActionPlaceholder} />}
@@ -269,6 +276,8 @@ export const appSurfaceStyles = StyleSheet.create({
     borderWidth: 1,
     justifyContent: 'center',
     minHeight: 36,
+    minWidth: 58,
+    flexShrink: 0,
     paddingHorizontal: spacing.md,
   },
   filterChipSelected: { backgroundColor: colors.brand.soft, borderColor: colors.brand.primary },
@@ -370,6 +379,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     justifyContent: 'center',
     minHeight: 36,
+    minWidth: 58,
+    flexShrink: 0,
     paddingHorizontal: spacing.md,
   },
   filterChipSelected: { backgroundColor: colors.brand.soft, borderColor: colors.brand.primary },
@@ -411,7 +422,7 @@ const styles = StyleSheet.create({
   pageHeader: {
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 64,
+    minHeight: 72,
     marginBottom: spacing.md,
     position: 'relative',
     width: '100%',
@@ -422,16 +433,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     left: 0,
     position: 'absolute',
-    top: 12,
+    top: 16,
     width: 40,
     zIndex: 1,
   },
-  pageHeaderLeadingPlaceholder: { height: 40, width: 40, position: 'absolute', left: 0, top: 12 },
+  pageHeaderLeadingPlaceholder: { height: 40, width: 40, position: 'absolute', left: 0, top: 16 },
   pageHeaderCopy: {
     alignItems: 'center',
     justifyContent: 'center',
     minWidth: 0,
-    paddingHorizontal: 48,
+    paddingHorizontal: 52,
     width: '100%',
   },
   pageHeaderTitle: {
@@ -446,6 +457,7 @@ const styles = StyleSheet.create({
   pageHeaderSubtitle: {
     color: colors.text.secondary,
     fontSize: typography.size.sm,
+    marginTop: 2,
     fontWeight: '400',
     lineHeight: typography.lineHeight.compact,
     textAlign: 'center',
@@ -457,11 +469,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     position: 'absolute',
     right: 0,
-    top: 12,
+    top: 16,
     width: 40,
     zIndex: 1,
   },
-  pageHeaderActionPlaceholder: { height: 40, width: 40, position: 'absolute', right: 0, top: 12 },
+  pageHeaderActionPlaceholder: { height: 40, width: 40, position: 'absolute', right: 0, top: 16 },
   fieldLabelGroup: { gap: 4 },
   fieldLabel: {
     color: colors.text.heading,

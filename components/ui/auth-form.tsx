@@ -19,7 +19,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
 import { AppButton, AppFieldLabel, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
+
+/** Clear the web focus before a screen or modal is hidden from the accessibility tree. */
+export function blurFocusedElementOnWeb() {
+  if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+
+  const focusedElement = document.activeElement as HTMLElement | null;
+  focusedElement?.blur?.();
+}
 
 // --- moldura da tela ---------------------------------------------------------
 
@@ -45,9 +53,12 @@ export function AuthScreen({ badge, children, footer, onBack }: AuthScreenProps)
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Voltar"
-              onPress={onBack}
+              onPress={() => {
+                blurFocusedElementOnWeb();
+                onBack();
+              }}
               style={frameStyles.header}>
-              <Ionicons name="arrow-back" size={20} color={colors.brand.primary} />
+              <Ionicons name="arrow-back" size={iconSizes.lg} color={colors.brand.primary} />
               <Text style={frameStyles.headerText}>Voltar</Text>
             </Pressable>
           </Animatable.View>
@@ -150,7 +161,7 @@ export function AuthPrimaryButton({ disabled, label, loading, onPress }: AuthPri
       fullWidth
       disabled={disabled}
       loading={loading}
-      icon={<Ionicons name="arrow-forward" size={20} color={colors.text.primary} />}
+      icon={<Ionicons name="arrow-forward" size={iconSizes.lg} color={colors.text.primary} />}
       iconPosition="right"
       onPress={onPress}
     />
@@ -186,8 +197,13 @@ type AuthFeedbackModalProps = {
 };
 
 export function AuthFeedbackModal({ modal, onClose }: AuthFeedbackModalProps) {
+  function handleClose() {
+    blurFocusedElementOnWeb();
+    onClose();
+  }
+
   return (
-    <Modal transparent animationType="fade" visible={modal.visible} onRequestClose={onClose}>
+    <Modal transparent animationType="fade" visible={modal.visible} onRequestClose={handleClose}>
       <View style={componentStyles.modalOverlay}>
         <Animatable.View
           animation="zoomIn"
@@ -203,7 +219,7 @@ export function AuthFeedbackModal({ modal, onClose }: AuthFeedbackModalProps) {
             ]}>
             <Ionicons
               name={modal.type === 'success' ? 'checkmark' : 'close'}
-              size={28}
+              size={iconSizes.xxl}
               color={colors.text.inverse}
             />
           </View>
@@ -213,7 +229,7 @@ export function AuthFeedbackModal({ modal, onClose }: AuthFeedbackModalProps) {
             label="OK"
             variant={modal.type === 'success' ? 'primary' : 'danger'}
             fullWidth
-            onPress={onClose}
+            onPress={handleClose}
           />
         </Animatable.View>
       </View>
@@ -228,16 +244,16 @@ export function AuthFeedbackModal({ modal, onClose }: AuthFeedbackModalProps) {
 export const authTextStyles = StyleSheet.create({
   title: {
     color: colors.text.primary,
-    fontSize: 42,
+    fontSize: 38,
     fontWeight: '900',
-    lineHeight: 46,
-    marginBottom: 24,
+    lineHeight: 44,
+    marginBottom: 20,
   },
   description: {
     color: colors.text.secondary,
-    fontSize: 18,
-    lineHeight: 28,
-    marginBottom: 44,
+    fontSize: 16,
+    lineHeight: 24,
+    marginBottom: 30,
   },
   descriptionEmphasis: {
     color: colors.text.primary,
@@ -278,7 +294,7 @@ const frameStyles = StyleSheet.create({
     alignSelf: 'flex-start',
     flexDirection: 'row',
     gap: 6,
-    marginBottom: 72,
+    marginBottom: 40,
   },
   headerText: {
     color: colors.text.heading,
@@ -304,7 +320,7 @@ const frameStyles = StyleSheet.create({
 
 const componentStyles = StyleSheet.create({
   inputWrapper: {
-    marginBottom: 42,
+    marginBottom: 22,
   },
   inputLabel: {
     color: colors.text.heading,
@@ -319,8 +335,11 @@ const componentStyles = StyleSheet.create({
   },
   inputContainer: {
     ...appSurfaceStyles.input,
+    alignItems: 'stretch',
+    height: 48,
+    justifyContent: 'center',
     minHeight: 48,
-    paddingVertical: 8,
+    paddingVertical: 0,
   },
   inputFocused: {
     backgroundColor: colors.brand.soft,
@@ -331,12 +350,17 @@ const componentStyles = StyleSheet.create({
   },
   textInput: {
     color: colors.text.primary,
-    fontSize: 17,
+    fontSize: 14,
+    height: 46,
+    includeFontPadding: false,
+    lineHeight: 20,
     paddingVertical: 0,
+    textAlignVertical: 'center',
   },
   errorText: {
     color: colors.status.dangerStrong,
-    fontSize: 11,
+    fontSize: 12,
+    lineHeight: 17,
     marginTop: 6,
   },
   primaryButton: {
@@ -367,8 +391,8 @@ const componentStyles = StyleSheet.create({
   modalCard: {
     alignItems: 'center',
     backgroundColor: colors.surface.card,
-    borderRadius: 8,
-    padding: 28,
+    borderRadius: 12,
+    padding: 24,
     boxShadow: '0px 10px 20px rgba(17, 17, 17, 0.15)',
     width: '100%',
     elevation: 10,

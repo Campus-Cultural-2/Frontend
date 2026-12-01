@@ -19,7 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
 import { AppButton, AppFieldLabel, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { AppToast } from '@/components/ui/app-toast';
 import { UnsavedChangesDialog } from '@/components/ui/unsaved-changes-dialog';
 import {
@@ -278,7 +278,7 @@ export default function ProfileScreen() {
               accessibilityLabel="Voltar para Gestão"
               onPress={() => requestLeave(() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/(main)/gestao' as never)))}
               style={appSurfaceStyles.iconButton}>
-              <MaterialIcons name="arrow-back" size={20} color={colors.text.heading} />
+              <MaterialIcons name="arrow-back" size={iconSizes.lg} color={colors.text.heading} />
             </Pressable>
           ) : undefined}
           style={styles.profilePageHeader}
@@ -303,11 +303,11 @@ export default function ProfileScreen() {
                   style={styles.profileImage}
                 />
               ) : (
-                <MaterialIcons name="person" size={76} color="#3A281D" />
+                <MaterialIcons name="person" size={iconSizes.avatar} color="#3A281D" />
               )}
             </View>
             <View style={styles.editBadge}>
-              <MaterialIcons name="edit" size={16} color={colors.text.primary} />
+              <MaterialIcons name="edit" size={iconSizes.sm} color={colors.text.primary} />
             </View>
           </Pressable>
           {profileImageUri ? (
@@ -317,7 +317,7 @@ export default function ProfileScreen() {
               disabled={isSavingProfile}
               onPress={() => setProfileImageUri(null)}
               style={styles.removePhotoButton}>
-              <MaterialIcons name="delete-outline" size={15} color={colors.status.danger} />
+              <MaterialIcons name="delete-outline" size={iconSizes.sm} color={colors.status.danger} />
               <Text style={styles.removePhotoText}>Remover foto</Text>
             </Pressable>
           ) : null}
@@ -336,7 +336,7 @@ export default function ProfileScreen() {
 
         {!isLoading && error ? (
           <Animatable.View animation="fadeIn" duration={320} style={styles.feedbackBox} useNativeDriver={Platform.OS !== 'web'}>
-            <MaterialIcons name="warning" size={22} color="#B45309" />
+            <MaterialIcons name="warning" size={iconSizes.xl} color="#B45309" />
             <Text style={styles.feedbackText}>{error}</Text>
           </Animatable.View>
         ) : null}
@@ -389,7 +389,7 @@ export default function ProfileScreen() {
                 fullWidth
                 disabled={isSavingProfile}
                 loading={isSavingProfile}
-                icon={!isSavingProfile ? <MaterialIcons name="save" size={17} color={colors.text.primary} /> : undefined}
+                icon={!isSavingProfile ? <MaterialIcons name="save" size={iconSizes.md} color={colors.text.primary} /> : undefined}
                 onPress={handleUpdateProfile}
                 style={styles.profileAction}
               />
@@ -400,9 +400,9 @@ export default function ProfileScreen() {
                 <AppButton
                   label="Sair da conta"
                   variant="outline"
-                  size="md"
+                  size="lg"
                   fullWidth
-                  icon={<MaterialIcons name="logout" size={17} color={colors.text.secondary} />}
+                  icon={<MaterialIcons name="logout" size={iconSizes.md} color={colors.text.secondary} />}
                   onPress={() => requestLeave(() => void handleSignOut())}
                   style={styles.profileAction}
                 />
@@ -467,7 +467,7 @@ function ProfileField({
           style={[styles.fieldValue, !editable ? styles.fieldValueDisabled : null]}
           value={value}
         />
-        {editable ? <MaterialIcons name="edit" size={14} color="#8A8D94" /> : null}
+        {editable ? <MaterialIcons name="edit" size={iconSizes.xs} color="#8A8D94" /> : null}
       </Pressable>
     </Animatable.View>
   );
@@ -517,7 +517,7 @@ const styles = StyleSheet.create({
   },
   profileHeader: {
     alignItems: 'center',
-    marginBottom: 30,
+    marginBottom: 26,
     marginTop: 2,
   },
   avatarOuter: {
@@ -558,18 +558,18 @@ const styles = StyleSheet.create({
   removePhotoButton: {
     alignItems: 'center',
     backgroundColor: '#FEE4E2',
-    borderRadius: 6,
+    borderRadius: 8,
     flexDirection: 'row',
     gap: 6,
-    height: 30,
+    height: 36,
     marginTop: 12,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
   },
   removePhotoText: {
     color: colors.status.danger,
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 0.8,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.4,
     textTransform: 'uppercase',
   },
   feedbackBox: {
@@ -587,7 +587,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   profileBody: {
-    gap: 17,
+    gap: 16,
   },
   eventsArea: {
     gap: 14,
@@ -608,7 +608,7 @@ const styles = StyleSheet.create({
   searchInput: {
     color: colors.text.heading,
     flex: 1,
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
     height: '100%',
   },
@@ -678,7 +678,7 @@ const styles = StyleSheet.create({
     ...appSurfaceStyles.input,
     alignItems: 'center',
     flexDirection: 'row',
-    height: 44,
+    height: 48,
     paddingHorizontal: 12,
   },
   fieldBoxFocused: {
@@ -688,8 +688,8 @@ const styles = StyleSheet.create({
   fieldValue: {
     color: colors.text.heading,
     flex: 1,
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '600',
     height: '100%',
     paddingHorizontal: 0,
   },

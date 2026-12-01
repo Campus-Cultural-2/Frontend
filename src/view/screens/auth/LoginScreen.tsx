@@ -14,8 +14,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
+import { blurFocusedElementOnWeb } from '@/components/ui/auth-form';
 import { AppButton, AppFieldLabel, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { AppToast } from '@/components/ui/app-toast';
 import {
   hasAuthToken,
@@ -133,7 +134,7 @@ export default function LoginScreen() {
                   style={styles.input}
                   value={email}
                 />
-                <MaterialIcons name="alternate-email" size={24} color="#C8C8C8" />
+                <MaterialIcons name="alternate-email" size={iconSizes.lg} color="#C8C8C8" />
               </View>
             </View>
 
@@ -192,7 +193,7 @@ export default function LoginScreen() {
                   style={styles.passwordVisibilityButton}>
                   <MaterialIcons
                     name={isPasswordVisible ? 'visibility' : 'visibility-off'}
-                    size={22}
+                    size={iconSizes.xl}
                     color={password.length > 0 ? '#777777' : '#C8C8C8'}
                   />
                 </Pressable>
@@ -213,10 +214,20 @@ export default function LoginScreen() {
             </Animatable.View>
 
             <View style={styles.cardActions}>
-              <Pressable accessibilityRole="button" onPress={() => router.push('/cadastro' as never)}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  blurFocusedElementOnWeb();
+                  router.push('/cadastro' as never);
+                }}>
                 <Text style={styles.cardActionText}>Cadastrar</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => router.push('/esqueceu-senha' as never)}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  blurFocusedElementOnWeb();
+                  router.push('/esqueceu-senha' as never);
+                }}>
                 <Text style={styles.cardActionText}>Esqueceu a senha</Text>
               </Pressable>
             </View>
@@ -237,12 +248,12 @@ const styles = StyleSheet.create({
     ...appLayoutStyles.authContent,
     flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: 32,
-    paddingVertical: 28,
+    paddingHorizontal: 24,
+    paddingVertical: 20,
   },
   logoBlock: {
     alignItems: 'center',
-    marginBottom: 34,
+    marginBottom: 24,
   },
   logoImage: {
     height: 96,
@@ -250,34 +261,34 @@ const styles = StyleSheet.create({
   },
   brand: {
     color: colors.text.primary,
-    fontSize: 21,
+    fontSize: 20,
     fontWeight: '900',
-    marginTop: 28,
+    marginTop: 22,
   },
   subtitle: {
     color: '#4F4F4F',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
-    letterSpacing: 0.8,
-    marginTop: 8,
+    letterSpacing: 0.6,
+    marginTop: 6,
   },
   card: {
     ...appSurfaceStyles.card,
     borderRadius: 16,
-    gap: 28,
-    paddingHorizontal: 30,
-    paddingVertical: 32,
+    gap: 22,
+    paddingHorizontal: 24,
+    paddingVertical: 26,
     boxShadow: '0px 8px 18px rgba(17, 17, 17, 0.03)',
     elevation: 2,
   },
-  sharedFieldLabel: { marginBottom: 14 },
+  sharedFieldLabel: { marginBottom: 10 },
   inputLine: {
     alignItems: 'center',
     backgroundColor: colors.neutral.white,
     borderBottomColor: '#E3E3E3',
     borderBottomWidth: 2,
     flexDirection: 'row',
-    height: 42,
+    height: 48,
   },
   inputLineFocused: {
     backgroundColor: colors.brand.soft,
@@ -292,22 +303,23 @@ const styles = StyleSheet.create({
   input: {
     color: colors.text.primary,
     flex: 1,
-    fontSize: 15,
+    fontSize: 14,
     height: '100%',
     paddingHorizontal: 0,
   },
-  loginAction: { marginTop: 10 },
+  loginAction: { marginTop: 4 },
   cardActions: {
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 10,
+    gap: 12,
+    marginTop: 6,
   },
   cardActionText: {
     color: '#4F4A45',
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 2,
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.4,
     textTransform: 'uppercase',
   },
 });

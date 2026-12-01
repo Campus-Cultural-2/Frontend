@@ -90,3 +90,16 @@ export const radii = {
   lg: 16,
   pill: 999,
 } as const;
+
+export const iconSizes = {
+  xs: 14,
+  sm: 16,
+  md: 18,
+  lg: 20,
+  xl: 24,
+  xxl: 28,
+  display: 36,
+  avatar: 72,
+  cardArt: 42,
+  hero: 88,
+} as const;

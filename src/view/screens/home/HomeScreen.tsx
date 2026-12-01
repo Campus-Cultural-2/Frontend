@@ -1,7 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as Animatable from 'react-native-animatable';
 import {
   Platform,
@@ -16,11 +16,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { TabTransitionContext } from '@/components/navigation/tab-transition-context';
 import { AppText as Text } from '@/components/ui/app-text';
 import { AppToast } from '@/components/ui/app-toast';
+import { EventCapacitySummary } from '@/components/ui/event-capacity-summary';
 import { useAppToast } from '@/src/view/hooks/useAppToast';
 import { AppButton, AppEmptyState, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import {
   CampusEvent,
   isAuthSessionError,
@@ -50,9 +52,18 @@ export default function HomeScreen() {
   const handleToggleSubscription = useCallback(
     async (eventId: number) => {
       const wasSubscribed = subscribedIds.has(eventId);
+      const targetEvent = events.find((event) => event.id === eventId);
+      if (!wasSubscribed && targetEvent && new Date(targetEvent.event_end_datetime).getTime() <= Date.now()) {
+        showToast({
+          message: 'As inscrições para este evento já foram encerradas.',
+          type: 'warning',
+        });
+        return;
+      }
 
       setPendingIds((current) => new Set(current).add(eventId));
       setSubscribedIds((current) => toggleId(current, eventId, !wasSubscribed));
+      setEvents((current) => adjustEventCounts(current, eventId, wasSubscribed ? -1 : 1));
 
       try {
         if (wasSubscribed) {
@@ -68,6 +79,7 @@ export default function HomeScreen() {
 
         // Rollback the optimistic change on failure.
         setSubscribedIds((current) => toggleId(current, eventId, wasSubscribed));
+        setEvents((current) => adjustEventCounts(current, eventId, wasSubscribed ? 1 : -1));
         showToast({
           message: toggleError instanceof Error
             ? toggleError.message
@@ -82,7 +94,7 @@ export default function HomeScreen() {
         });
       }
     },
-    [router, showToast, subscribedIds],
+    [events, router, showToast, subscribedIds],
   );
 
   const presentationRows = useMemo<EventPresentationRow[]>(() => {
@@ -245,6 +257,8 @@ function ViewModeSelector({
   onChangeViewMode: (mode: EventViewMode) => void;
 }) {
   const selectorRef = useRef<View>(null);
+  const tabTransition = useContext(TabTransitionContext);
+  const setTabSwipeBlocked = tabTransition?.setTabSwipeBlocked;
   const [selectorWidth, setSelectorWidth] = useState(0);
   const indicatorX = useRef(new NativeAnimated.Value(0)).current;
   const suppressPressRef = useRef(false);
@@ -279,33 +293,37 @@ function ViewModeSelector({
       && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2
     ),
     onPanResponderGrant: () => {
+      setTabSwipeBlocked?.(true);
       suppressPressRef.current = true;
       indicatorX.setValue(Math.max(0, Math.min(maxIndicatorX, activeModeIndex * segmentWidth)));
     },
     onPanResponderMove: (_event, gesture) => {
-      // The indicator follows the finger, but the selector can advance only
-      // one adjacent option per gesture.
-      const boundedDx = Math.max(-segmentWidth, Math.min(segmentWidth, gesture.dx));
-      const nextX = Math.max(0, Math.min(maxIndicatorX, activeModeIndex * segmentWidth + boundedDx));
+      // Let the indicator follow the full drag distance so one continuous
+      // swipe can cross more than one view option.
+      const nextX = Math.max(0, Math.min(maxIndicatorX, activeModeIndex * segmentWidth + gesture.dx));
       indicatorX.setValue(nextX);
     },
     onPanResponderRelease: (_event, gesture) => {
-      const halfSegment = segmentWidth / 2;
-      const direction = gesture.dx > halfSegment ? 1 : gesture.dx < -halfSegment ? -1 : 0;
-      const nextIndex = Math.max(0, Math.min(EVENT_VIEW_MODES.length - 1, activeModeIndex + direction));
+      const targetPosition = activeModeIndex * segmentWidth + gesture.dx;
+      const nextIndex = Math.max(
+        0,
+        Math.min(EVENT_VIEW_MODES.length - 1, Math.round(targetPosition / Math.max(segmentWidth, 1))),
+      );
       if (nextIndex !== activeModeIndex) {
         onChangeViewMode(EVENT_VIEW_MODES[nextIndex]);
       } else {
         animateIndicatorTo(activeModeIndex);
       }
+      setTabSwipeBlocked?.(false);
       setTimeout(() => { suppressPressRef.current = false; }, 300);
     },
     onPanResponderTerminate: () => {
       animateIndicatorTo(activeModeIndex);
+      setTabSwipeBlocked?.(false);
       setTimeout(() => { suppressPressRef.current = false; }, 300);
     },
     onPanResponderTerminationRequest: () => false,
-  }), [activeModeIndex, animateIndicatorTo, indicatorX, maxIndicatorX, onChangeViewMode, segmentWidth]);
+  }), [activeModeIndex, animateIndicatorTo, indicatorX, maxIndicatorX, onChangeViewMode, segmentWidth, setTabSwipeBlocked]);
 
   useEffect(() => {
     if (segmentWidth <= 0) return;
@@ -329,6 +347,7 @@ function ViewModeSelector({
 
     const handlePointerDown = (event: PointerEvent) => {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
+      setTabSwipeBlocked?.(true);
       pointerRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
@@ -348,8 +367,7 @@ function ViewModeSelector({
         suppressPressRef.current = true;
       }
       event.preventDefault();
-      const boundedDx = Math.max(-segmentWidth, Math.min(segmentWidth, dx));
-      const nextX = Math.max(0, Math.min(maxIndicatorX, activeModeIndex * segmentWidth + boundedDx));
+      const nextX = Math.max(0, Math.min(maxIndicatorX, activeModeIndex * segmentWidth + dx));
       indicatorX.setValue(nextX);
     };
 
@@ -358,18 +376,23 @@ function ViewModeSelector({
       if (!pointer || pointer.pointerId !== event.pointerId) return;
       pointerRef.current = null;
       if (!pointer.dragging) {
+        setTabSwipeBlocked?.(false);
         suppressPressRef.current = false;
         return;
       }
       const dx = event.clientX - pointer.startX;
-      const halfSegment = segmentWidth / 2;
-      const direction = dx > halfSegment ? 1 : dx < -halfSegment ? -1 : 0;
-      const nextIndex = Math.max(0, Math.min(EVENT_VIEW_MODES.length - 1, activeModeIndex + direction));
+      const targetPosition = activeModeIndex * segmentWidth + dx;
+      const nextIndex = Math.max(
+        0,
+        Math.min(EVENT_VIEW_MODES.length - 1, Math.round(targetPosition / Math.max(segmentWidth, 1))),
+      );
       if (nextIndex !== activeModeIndex) {
         onChangeViewMode(EVENT_VIEW_MODES[nextIndex]);
       } else {
         animateIndicatorTo(activeModeIndex);
       }
+      // Release the screen-level swipe guard as soon as this local drag ends.
+      setTabSwipeBlocked?.(false);
       // Keep the press suppressed until the browser emits the synthetic click.
       window.setTimeout(() => { suppressPressRef.current = false; }, 350);
     };
@@ -378,6 +401,7 @@ function ViewModeSelector({
       const pointer = pointerRef.current;
       if (!pointer || pointer.pointerId !== event.pointerId) return;
       pointerRef.current = null;
+      setTabSwipeBlocked?.(false);
       animateIndicatorTo(activeModeIndex);
       suppressPressRef.current = false;
     };
@@ -387,13 +411,14 @@ function ViewModeSelector({
     document.addEventListener('pointerup', finishPointer);
     document.addEventListener('pointercancel', cancelPointer);
     return () => {
+      setTabSwipeBlocked?.(false);
       element.style.touchAction = previousTouchAction;
       element.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('pointermove', handlePointerMove);
       document.removeEventListener('pointerup', finishPointer);
       document.removeEventListener('pointercancel', cancelPointer);
     };
-  }, [activeModeIndex, animateIndicatorTo, indicatorX, maxIndicatorX, onChangeViewMode, segmentWidth]);
+  }, [activeModeIndex, animateIndicatorTo, indicatorX, maxIndicatorX, onChangeViewMode, segmentWidth, setTabSwipeBlocked]);
 
   const selectMode = (mode: EventViewMode) => {
     if (suppressPressRef.current) return;
@@ -408,6 +433,9 @@ function ViewModeSelector({
         onLayout={onLayout}
         accessibilityRole="radiogroup"
         style={styles.viewModeSelector}
+        onTouchStart={() => setTabSwipeBlocked?.(true)}
+        onTouchEnd={() => setTabSwipeBlocked?.(false)}
+        onTouchCancel={() => setTabSwipeBlocked?.(false)}
         {...panResponder.panHandlers}>
         {segmentWidth > 0 ? (
           <NativeAnimated.View
@@ -466,7 +494,7 @@ function ViewModeButton({
       onPress={onPress}
       style={styles.viewModeButtonPressable}>
       <View style={styles.viewModeButton}>
-        <MaterialIcons color={isSelected ? colors.text.primary : '#777777'} name={icon} size={17} />
+        <MaterialIcons color={isSelected ? colors.text.primary : '#777777'} name={icon} size={iconSizes.md} />
         <Text style={[styles.viewModeButtonText, isSelected ? styles.viewModeButtonTextSelected : null]}>
           {label}
         </Text>
@@ -480,7 +508,7 @@ function EmptyEvents() {
     <AppEmptyState
       title="Nenhum evento disponível"
       description="Quando novos eventos forem publicados, eles aparecerão aqui."
-      icon={<MaterialIcons name="event-available" size={24} color={colors.text.muted} />}
+      icon={<MaterialIcons name="event-available" size={iconSizes.xl} color={colors.text.muted} />}
       style={styles.emptyState}
     />
   );
@@ -502,6 +530,8 @@ function EventCard({
   viewMode: EventViewMode;
 }) {
   const imageUri = getEventImageUri(event.image);
+  const canShowSubscriptionAction =
+    isSubscribed || new Date(event.event_end_datetime).getTime() > Date.now();
 
   return (
     <Animatable.View
@@ -534,7 +564,7 @@ function EventCard({
             <View style={styles.stageLight} />
             <MaterialIcons
               name="mic"
-              size={viewMode === 'featured' ? 88 : 42}
+              size={viewMode === 'featured' ? iconSizes.hero : iconSizes.cardArt}
               color="#1A1A1A"
             />
           </>
@@ -560,23 +590,42 @@ function EventCard({
         <Text numberOfLines={2} style={styles.eventDescription}>
           {event.description}
         </Text>
-        <Animatable.View animation="fadeIn" delay={index * 90 + 180} useNativeDriver={Platform.OS !== 'web'}>
-          <AppButton
-            label={isSubscribed ? 'Cancelar inscrição' : 'Inscrever-se'}
-            variant={isSubscribed ? 'secondary' : 'primary'}
-            size={viewMode === 'featured' ? 'lg' : 'md'}
-            fullWidth
-            loading={isPending}
-            disabled={isPending}
-            onPress={() => onToggleSubscription(event.id)}
-            style={styles.sharedEventButton}
-          />
-        </Animatable.View>
+        <EventCapacitySummary compact event={event} />
+        {canShowSubscriptionAction ? (
+          <Animatable.View animation="fadeIn" delay={index * 90 + 180} useNativeDriver={Platform.OS !== 'web'}>
+            <AppButton
+              label={isSubscribed ? 'Cancelar inscrição' : 'Inscrever-se'}
+              variant={isSubscribed ? 'secondary' : 'primary'}
+              size={viewMode === 'featured' ? 'lg' : 'md'}
+              fullWidth
+              loading={isPending}
+              disabled={isPending}
+              onPress={() => onToggleSubscription(event.id)}
+              style={styles.sharedEventButton}
+            />
+          </Animatable.View>
+        ) : null}
       </View>
     </Animatable.View>
   );
 }
 
+
+function adjustEventCounts(events: CampusEvent[], eventId: number, difference: number) {
+  return events.map((event) => {
+    if (event.id !== eventId) return event;
+    const subscribersCount = Math.max(0, (event.subscribers_count ?? 0) + difference);
+    const availableSpots = event.max_participants == null
+      ? null
+      : Math.max(event.max_participants - subscribersCount, 0);
+    return {
+      ...event,
+      subscribers_count: subscribersCount,
+      available_spots: availableSpots,
+      is_full: availableSpots === 0,
+    };
+  });
+}
 
 function toggleId(current: Set<number>, eventId: number, shouldContain: boolean) {
   const next = new Set(current);
@@ -641,12 +690,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 5,
     justifyContent: 'center',
-    minHeight: 38,
+    minHeight: 40,
     paddingHorizontal: 5,
   },
   viewModeButtonText: {
     color: '#777777',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '500',
   },
   viewModeButtonTextSelected: {
@@ -788,8 +837,8 @@ const styles = StyleSheet.create({
   },
   meta: {
     color: '#686868',
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 11,
+    fontWeight: '700',
   },
   metaDate: {
     color: '#9A7A00',
@@ -803,14 +852,14 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   compactEventTitle: {
-    fontSize: 15,
-    lineHeight: 19,
+    fontSize: 16,
+    lineHeight: 20,
   },
   eventDescription: {
     color: '#555A61',
-    fontSize: 12,
-    fontWeight: '600',
-    lineHeight: 18,
+    fontSize: 13,
+    fontWeight: '500',
+    lineHeight: 19,
     marginTop: 10,
   },
   compactEventButton: {

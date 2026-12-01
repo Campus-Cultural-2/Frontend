@@ -130,7 +130,7 @@ export function DraggableBottomTabBar({
       setTimeout(() => { suppressClickRef.current = false; }, 350);
     },
     onPanResponderTerminationRequest: () => false,
-  }), [activeIndex, animateIndicatorTo, getIndex, onPreviewIndex, onSelectIndex, resolveStableIndex, suppressClickRef, updateIndicator]);
+  }), [activeIndex, animateIndicatorTo, onPreviewIndex, onSelectIndex, resolveStableIndex, suppressClickRef, updateIndicator]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;

@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
 import { AppButton, AppPageHeader, appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
+import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { AppToast } from '@/components/ui/app-toast';
 import { QrCode } from '@/components/ui/qr-code';
 import { QrScannerModal } from '@/components/ui/qr-scanner-modal';
@@ -25,7 +25,7 @@ import {
   SubscriptionOut,
 } from '@/src/lib/api/campus';
 import { clearAuthToken } from '@/src/lib/auth/token';
-import { formatCampusDateTimeLabel } from '@/src/lib/datetime/campusTime';
+import { formatCampusDateTimeLabel, parseCampusApiDateTime } from '@/src/lib/datetime/campusTime';
 import { useAppToast } from '@/src/view/hooks/useAppToast';
 
 // Tela do aluno inscrito: mostra o codigo para o professor ler, ou recebe o
@@ -39,8 +39,10 @@ export default function MyAttendanceScreen() {
   const [subscription, setSubscription] = useState<SubscriptionOut | null>(null);
   const [code, setCode] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [clockNow, setClockNow] = useState(Date.now());
 
   const handleError = useCallback(
     async (error: unknown, fallback: string) => {
@@ -56,6 +58,17 @@ export default function MyAttendanceScreen() {
   );
 
   const load = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    setEvent(null);
+    setSubscription(null);
+
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      setLoadError('Não foi possível identificar este evento. Volte à lista e tente novamente.');
+      setIsLoading(false);
+      return;
+    }
+
     try {
       const [loadedEvent, loadedSubscription] = await Promise.all([
         getEvent(id),
@@ -65,17 +78,34 @@ export default function MyAttendanceScreen() {
       setEvent(loadedEvent);
       setSubscription(loadedSubscription);
     } catch (error) {
-      await handleError(error, 'Não foi possível carregar sua inscrição.');
+      if (isAuthSessionError(error)) {
+        await handleError(error, 'Não foi possível carregar sua inscrição.');
+        return;
+      }
+
+      setLoadError('Não foi possível carregar as informações de presença. Verifique sua conexão e tente novamente.');
     } finally {
       setIsLoading(false);
     }
   }, [handleError, id]);
 
   useEffect(() => {
-    if (Number.isFinite(id)) {
-      void load();
-    }
-  }, [id, load]);
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!event) return undefined;
+
+    const nextBoundary = [event.event_datetime, event.event_end_datetime]
+      .map((value) => new Date(value).getTime())
+      .filter((time) => Number.isFinite(time) && time > clockNow)
+      .sort((left, right) => left - right)[0];
+
+    if (nextBoundary === undefined) return undefined;
+
+    const timeout = setTimeout(() => setClockNow(Date.now()), nextBoundary - clockNow + 100);
+    return () => clearTimeout(timeout);
+  }, [clockNow, event]);
 
   async function confirmPresence(scanned?: string) {
     const value = (scanned ?? code).trim();
@@ -103,11 +133,18 @@ export default function MyAttendanceScreen() {
 
   const mode = event?.attendance_mode ?? 'none';
   const confirmedAt = subscription?.checked_in_at;
+  const eventStartTime = event ? new Date(event.event_datetime).getTime() : null;
+  const eventEndTime = event ? new Date(event.event_end_datetime).getTime() : null;
+  const canStudentCheckIn = eventStartTime !== null && eventEndTime !== null && clockNow >= eventStartTime && clockNow <= eventEndTime;
+  const studentCheckInUnavailableMessage = eventStartTime !== null && clockNow < eventStartTime
+    ? 'A confirmação de presença ficará disponível quando o evento começar.'
+    : 'O período para confirmar presença neste evento já terminou.';
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <AppPageHeader
-        title={event?.name ?? 'Presença'}
+        title="Meu ingresso"
+        subtitle={event?.name ?? 'Acompanhe sua confirmação de presença'}
         leading={(
           <Pressable
             accessibilityLabel="Voltar"
@@ -115,7 +152,7 @@ export default function MyAttendanceScreen() {
             hitSlop={10}
             onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/(main)/calendario' as never))}
             style={appSurfaceStyles.iconButton}>
-            <MaterialIcons name="arrow-back" size={20} color={colors.text.primary} />
+            <MaterialIcons name="arrow-back" size={iconSizes.lg} color={colors.text.primary} />
           </Pressable>
         )}
         style={styles.header}
@@ -123,6 +160,19 @@ export default function MyAttendanceScreen() {
 
       {isLoading ? (
         <ActivityIndicator color={colors.text.primary} style={styles.loading} />
+      ) : loadError ? (
+        <View style={styles.loadErrorContent}>
+          <MaterialIcons name="cloud-off" size={iconSizes.display} color={colors.text.secondary} />
+          <Text style={styles.loadErrorTitle}>Não foi possível carregar a presença</Text>
+          <Text style={styles.loadErrorMessage}>{loadError}</Text>
+          <AppButton
+            label="Tentar novamente"
+            variant="primary"
+            fullWidth
+            onPress={() => void load()}
+            style={styles.retryButton}
+          />
+        </View>
       ) : (
         <ScrollView contentContainerStyle={styles.content}>
           {mode === 'none' ? (
@@ -136,11 +186,11 @@ export default function MyAttendanceScreen() {
               <MaterialIcons
                 color={confirmedAt ? '#1E7B3A' : colors.text.secondary}
                 name={confirmedAt ? 'check-circle' : 'schedule'}
-                size={22}
+                size={iconSizes.xl}
               />
               <Text style={styles.statusText}>
                 {confirmedAt
-                  ? `Presença confirmada em ${formatCampusDateTimeLabel(new Date(`${confirmedAt}Z`))}`
+                  ? `Presença confirmada em ${formatCampusDateTimeLabel(parseCampusApiDateTime(confirmedAt))}`
                   : 'Presença ainda não confirmada'}
               </Text>
             </View>
@@ -158,7 +208,13 @@ export default function MyAttendanceScreen() {
             </View>
           ) : null}
 
-          {mode === 'student' && !confirmedAt ? (
+          {mode === 'student' && !confirmedAt && !canStudentCheckIn ? (
+            <View style={styles.box}>
+              <Text style={styles.hint}>{studentCheckInUnavailableMessage}</Text>
+            </View>
+          ) : null}
+
+          {mode === 'student' && !confirmedAt && canStudentCheckIn ? (
             <View style={styles.box}>
               <Text style={styles.hint}>
                 Leia o QR code mostrado pelo professor ou digite o código durante o evento.
@@ -211,9 +267,30 @@ export default function MyAttendanceScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     ...appLayoutStyles.screen, flex: 1 },
-  header: { ...appLayoutStyles.content, paddingBottom: 0, paddingTop: 0, marginBottom: 8 },
+  header: { ...appLayoutStyles.content, paddingBottom: 0, paddingTop: 16, marginBottom: 8 },
   actionButton: { alignSelf: 'stretch' },
   loading: { marginTop: 40 },
+  loadErrorContent: {
+    ...appLayoutStyles.content,
+    alignItems: 'center',
+    flex: 1,
+    gap: 12,
+    justifyContent: 'center',
+    paddingBottom: 40,
+  },
+  loadErrorTitle: {
+    color: colors.text.primary,
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  loadErrorMessage: {
+    color: colors.text.secondary,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
+  retryButton: { alignSelf: 'stretch' },
   content: {
     ...appLayoutStyles.content, gap: 16 },
   hint: { color: colors.text.secondary, fontSize: 13, lineHeight: 19 },

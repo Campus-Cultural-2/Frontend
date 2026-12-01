@@ -10,6 +10,8 @@ const SWIPE_VELOCITY = 0.5;
 const HORIZONTAL_RATIO = 1.25;
 
 const SECONDARY_ROUTE_PREFIXES = [
+  '/cadastro',
+  '/esqueceu-senha',
   '/novo-evento',
   '/presenca',
   '/meu-ingresso',

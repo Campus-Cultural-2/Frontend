@@ -1,4 +1,5 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { iconSizes } from '@/src/view/theme/tokens';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import {
@@ -11,17 +12,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText as Text } from '@/components/ui/app-text';
 import { appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
-import { colors } from '@/src/view/theme/tokens';
 import { getEvent, getValidAuthSession, isAuthSessionError } from '@/src/lib/api/campus';
 import type { CampusEvent } from '@/src/lib/api/schemas';
 import { clearAuthToken } from '@/src/lib/auth/token';
 import {
   CERTIFICATE_COLORS,
   CertificateInfoBanner,
-  CertificatePrimaryButton,
   CertificateScreenHeading,
   CertificateSecondaryButton,
-  CertificateStatusPill,
 } from './CertificateUi';
 
 export default function CertificateResultScreen() {
@@ -47,8 +45,6 @@ export default function CertificateResultScreen() {
         router.replace('/(tabs)/(main)/certificados' as never);
         return;
       }
-      // A tela de revisão utiliza a quantidade já retornada por GET /events.
-      // Não depende da lista nominal de inscritos nem bloqueia a navegação por ela.
       const eventData = await getEvent(eventId);
       setEvent(eventData);
     } catch (loadError) {
@@ -57,7 +53,7 @@ export default function CertificateResultScreen() {
         router.replace('/login' as never);
         return;
       }
-      setError(loadError instanceof Error ? loadError.message : 'Não foi possível carregar o resumo.');
+      setError(loadError instanceof Error ? loadError.message : 'Não foi possível carregar as informações do evento.');
     } finally {
       setIsLoading(false);
     }
@@ -81,52 +77,36 @@ export default function CertificateResultScreen() {
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <CertificateScreenHeading
-          title="Revisão do certificado"
-          subtitle="Confira as informações salvas para este evento"
+          title="Certificado configurado"
+          subtitle="As informações foram salvas para este evento."
           onBack={() => router.back()}
         />
 
         {error || !event ? (
-          <CertificateInfoBanner title="Não foi possível carregar o resumo" message={error ?? 'Evento não encontrado.'} tone="warning" />
+          <CertificateInfoBanner
+            title="Não foi possível carregar o evento"
+            message={error ?? 'Evento não encontrado.'}
+            tone="warning"
+          />
         ) : (
           <>
-            <View style={styles.statusCard}>
-              <View style={styles.statusIcon}>
-                <MaterialIcons name="workspace-premium" size={27} color="#916B0C" />
+            <View style={styles.confirmationRow}>
+              <MaterialIcons name="check-circle" size={iconSizes.xl} color="#278052" />
+              <View style={styles.confirmationCopy}>
+                <Text style={styles.confirmationTitle}>Configuração salva</Text>
+                <Text style={styles.confirmationDescription}>Os dados do certificado foram atualizados.</Text>
               </View>
-              <CertificateStatusPill label="Aguardando emissão" tone="warning" />
-              <Text style={styles.statusTitle}>Configuração revisada</Text>
-              <Text style={styles.statusDescription}>
-                As informações do evento foram revisadas. Nenhum certificado foi gerado ou publicado até o momento.
-              </Text>
             </View>
 
             <View style={styles.eventSummaryCard}>
-              <View style={styles.eventSummaryTop}>
-                <Text style={styles.eventName}>{event.name}</Text>
-                <MaterialIcons name="card-membership" size={20} color="#7C838B" />
+              <Text style={styles.eventName}>{event.name}</Text>
+              <View style={styles.eventMetadata}>
+                <Text style={styles.metadataText}>
+                  {typeof event.workload_hours === 'number' ? `${event.workload_hours} ${event.workload_hours === 1 ? 'hora' : 'horas'}` : 'Carga horária não definida'}
+                </Text>
+                <View style={styles.metadataDivider} />
+                <Text style={styles.metadataText}>{formatHoursGroup(event.hours_group)}</Text>
               </View>
-              <View style={styles.eventSummaryBottom}>
-                <Text style={styles.summaryItem}>{event.workload_hours ?? '—'} horas</Text>
-                <Text style={styles.summaryItem}>{formatHoursGroup(event.hours_group)}</Text>
-              </View>
-            </View>
-
-            <View style={styles.metricsRow}>
-              <Metric value={String(event.subscribers_count ?? '—')} label="inscritos" />
-              <Metric value={typeof event.workload_hours === 'number' ? `${event.workload_hours}h` : '—'} label="carga horária" />
-              <Metric value="—" label="emitidos" />
-            </View>
-
-            <CertificateInfoBanner
-              title="Emissão ainda não disponível"
-              message="A configuração foi salva, mas nenhum certificado foi gerado. A emissão, publicação e envio do documento ainda não estão disponíveis."
-              tone="warning"
-            />
-
-            <View style={styles.actions}>
-              <CertificatePrimaryButton label="Publicar certificados" onPress={() => undefined} disabled icon="publish" />
-              <CertificateSecondaryButton label="Enviar por e-mail" onPress={() => undefined} disabled icon="mail-outline" />
             </View>
           </>
         )}
@@ -138,15 +118,6 @@ export default function CertificateResultScreen() {
         />
       </ScrollView>
     </SafeAreaView>
-  );
-}
-
-function Metric({ value, label }: { value: string; label: string }) {
-  return (
-    <View style={styles.metricCard}>
-      <Text style={styles.metricValue}>{value}</Text>
-      <Text style={styles.metricLabel}>{label}</Text>
-    </View>
   );
 }
 
@@ -164,23 +135,16 @@ function formatHoursGroup(value: CampusEvent['hours_group']) {
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    ...appLayoutStyles.screen, flex: 1 },
+  safeArea: { ...appLayoutStyles.screen, flex: 1 },
   loadingScreen: { alignItems: 'center', backgroundColor: CERTIFICATE_COLORS.background, flex: 1, justifyContent: 'center' },
-  content: {
-    ...appLayoutStyles.content, paddingBottom: 32 },
-  statusCard: { alignItems: 'center', backgroundColor: '#EAF5EF', borderRadius: 12, marginBottom: 13, paddingHorizontal: 20, paddingVertical: 22 },
-  statusIcon: { alignItems: 'center', backgroundColor: colors.neutral.white, borderRadius: 23, height: 46, justifyContent: 'center', marginBottom: 10, width: 46 },
-  statusTitle: { color: '#24734F', fontSize: 17, fontWeight: '900', marginTop: 12, textAlign: 'center' },
-  statusDescription: { color: '#4F7663', fontSize: 10, lineHeight: 16, marginTop: 6, textAlign: 'center' },
-  eventSummaryCard: { ...appSurfaceStyles.card, marginBottom: 12, padding: 16 },
-  eventSummaryTop: { alignItems: 'center', flexDirection: 'row', gap: 10, justifyContent: 'space-between' },
-  eventName: { color: '#333940', flex: 1, fontSize: 12, fontWeight: '900' },
-  eventSummaryBottom: { borderTopColor: '#ECEDEF', borderTopWidth: 1, flexDirection: 'row', justifyContent: 'space-between', marginTop: 11, paddingTop: 9 },
-  summaryItem: { color: '#757D86', fontSize: 9 },
-  metricsRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
-  metricCard: { ...appSurfaceStyles.card, alignItems: 'center', flex: 1, paddingVertical: 14 },
-  metricValue: { color: colors.text.heading, fontSize: 18, fontWeight: '900' },
-  metricLabel: { color: colors.text.muted, fontSize: 9, marginTop: 3 },
-  actions: { gap: 8, marginBottom: 12 },
+  content: { ...appLayoutStyles.content, paddingBottom: 32 },
+  confirmationRow: { alignItems: 'center', backgroundColor: '#EAF5EF', borderRadius: 12, flexDirection: 'row', gap: 12, marginBottom: 14, paddingHorizontal: 15, paddingVertical: 16 },
+  confirmationCopy: { flex: 1, gap: 3 },
+  confirmationTitle: { color: '#246D4C', fontSize: 14, fontWeight: '800' },
+  confirmationDescription: { color: '#557665', fontSize: 11, lineHeight: 16 },
+  eventSummaryCard: { ...appSurfaceStyles.card, marginBottom: 16, padding: 16 },
+  eventName: { color: '#30363D', fontSize: 15, fontWeight: '800', lineHeight: 21 },
+  eventMetadata: { alignItems: 'center', borderTopColor: '#ECEDEF', borderTopWidth: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginTop: 12, paddingTop: 10 },
+  metadataText: { color: '#59616B', fontSize: 11 },
+  metadataDivider: { backgroundColor: '#C7CCD1', height: 13, width: 1 },
 });
