@@ -38,6 +38,12 @@ import {
   updateEvent,
 } from '@/src/lib/api/campus';
 import { clearAuthToken } from '@/src/lib/auth/token';
+import {
+  WORKLOAD_INPUT_ERROR,
+  maskWorkloadInput,
+  minutesToWorkloadInput,
+  parseWorkloadInput,
+} from '@/src/lib/workload';
 import { CampusDatePicker } from '@/components/ui/campus-date-picker';
 import { CampusTimePickerModal } from '@/components/ui/campus-time-picker-modal';
 import { AttendanceModeSelector } from '@/components/ui/attendance-mode-selector';
@@ -141,8 +147,8 @@ function ExistingEventEditorScreen() {
   const [savedAttendanceMode, setSavedAttendanceMode] = useState<AttendanceMode>('none');
   const [hasCertificate, setHasCertificate] = useState(false);
   const [savedHasCertificate, setSavedHasCertificate] = useState(false);
-  const [workloadHours, setWorkloadHours] = useState('20');
-  const [savedWorkloadHours, setSavedWorkloadHours] = useState('20');
+  const [workloadTime, setWorkloadTime] = useState('20:00');
+  const [savedWorkloadTime, setSavedWorkloadTime] = useState('20:00');
   const [hoursGroup, setHoursGroup] = useState<HoursGroup>('group_1');
   const [savedHoursGroup, setSavedHoursGroup] = useState<HoursGroup>('group_1');
   const [draftDate, setDraftDate] = useState<Date>(new Date());
@@ -171,7 +177,7 @@ function ExistingEventEditorScreen() {
       (!areEventFormsEqual(form, savedForm) ||
         attendanceMode !== savedAttendanceMode ||
         hasCertificate !== savedHasCertificate ||
-        (hasCertificate && (workloadHours !== savedWorkloadHours || hoursGroup !== savedHoursGroup)) ||
+        (hasCertificate && (workloadTime !== savedWorkloadTime || hoursGroup !== savedHoursGroup)) ||
         (selectedDate?.getTime() ?? null) !== (savedSelectedDate?.getTime() ?? null) ||
         (selectedEndDate?.getTime() ?? null) !== (savedSelectedEndDate?.getTime() ?? null)),
     [
@@ -183,13 +189,13 @@ function ExistingEventEditorScreen() {
       savedAttendanceMode,
       savedHasCertificate,
       savedHoursGroup,
-      savedWorkloadHours,
+      savedWorkloadTime,
       savedForm,
       savedSelectedDate,
       savedSelectedEndDate,
       selectedDate,
       selectedEndDate,
-      workloadHours,
+      workloadTime,
     ],
   );
 
@@ -277,12 +283,12 @@ function ExistingEventEditorScreen() {
         setAttendanceMode(event.attendance_mode);
         setSavedAttendanceMode(event.attendance_mode);
         const eventHasCertificate = event.has_certificate === true;
-        const eventWorkloadHours = String(event.workload_hours ?? 20);
+        const eventWorkloadHours = minutesToWorkloadInput(event.workload_minutes ?? 20 * 60);
         const eventHoursGroup = event.hours_group ?? 'group_1';
         setHasCertificate(eventHasCertificate);
         setSavedHasCertificate(eventHasCertificate);
-        setWorkloadHours(eventWorkloadHours);
-        setSavedWorkloadHours(eventWorkloadHours);
+        setWorkloadTime(eventWorkloadHours);
+        setSavedWorkloadTime(eventWorkloadHours);
         setHoursGroup(eventHoursGroup);
         setSavedHoursGroup(eventHoursGroup);
         setForm(nextForm);
@@ -507,10 +513,10 @@ function ExistingEventEditorScreen() {
       return;
     }
 
-    const parsedWorkloadHours = Number(workloadHours);
-    if (hasCertificate && (!Number.isInteger(parsedWorkloadHours) || parsedWorkloadHours <= 0)) {
+    const parsedWorkloadMinutes = parseWorkloadInput(workloadTime);
+    if (hasCertificate && parsedWorkloadMinutes === null) {
       showToast({
-        message: 'Informe uma carga horária inteira maior que zero para o certificado.',
+        message: WORKLOAD_INPUT_ERROR,
         type: 'warning',
       });
       return;
@@ -538,7 +544,7 @@ function ExistingEventEditorScreen() {
           ...payload,
           max_participants: Number(form.capacity.trim()),
           has_certificate: hasCertificate,
-          workload_hours: hasCertificate ? parsedWorkloadHours : null,
+          workload_minutes: hasCertificate ? parsedWorkloadMinutes : null,
           hours_group: hasCertificate ? hoursGroup : null,
         };
 
@@ -552,10 +558,10 @@ function ExistingEventEditorScreen() {
         setSavedSelectedEndDate(selectedEndDate);
         setSavedAttendanceMode(attendanceMode);
         setSavedHasCertificate(hasCertificate);
-        setSavedWorkloadHours(hasCertificate ? workloadHours : '20');
+        setSavedWorkloadTime(hasCertificate ? workloadTime : '20:00');
         setSavedHoursGroup(hasCertificate ? hoursGroup : 'group_1');
         if (!hasCertificate) {
-          setWorkloadHours('20');
+          setWorkloadTime('20:00');
           setHoursGroup('group_1');
         }
         showToast({
@@ -645,8 +651,8 @@ function ExistingEventEditorScreen() {
     setSavedAttendanceMode('none');
     setHasCertificate(false);
     setSavedHasCertificate(false);
-    setWorkloadHours('20');
-    setSavedWorkloadHours('20');
+    setWorkloadTime('20:00');
+    setSavedWorkloadTime('20:00');
     setHoursGroup('group_1');
     setSavedHoursGroup('group_1');
     setDraftDate(new Date());
@@ -661,7 +667,7 @@ function ExistingEventEditorScreen() {
     setSelectedEndDate(savedSelectedEndDate);
     setAttendanceMode(savedAttendanceMode);
     setHasCertificate(savedHasCertificate);
-    setWorkloadHours(savedWorkloadHours);
+    setWorkloadTime(savedWorkloadTime);
     setHoursGroup(savedHoursGroup);
     setDraftDate(savedSelectedDate ?? new Date());
     setIsDatePopoverVisible(false);
@@ -914,13 +920,14 @@ function ExistingEventEditorScreen() {
                     <View style={styles.certificateWorkloadInput}>
                       <TextInput
                         keyboardType="number-pad"
-                        onChangeText={(value) => setWorkloadHours(value.replace(/[^0-9]/g, ''))}
-                        placeholder="20"
+                        maxLength={5}
+                        onChangeText={(value) => setWorkloadTime(maskWorkloadInput(value))}
+                        placeholder="00:00"
                         placeholderTextColor="#A0A5AB"
                         style={styles.certificateWorkloadTextInput}
-                        value={workloadHours}
+                        value={workloadTime}
                       />
-                      <Text style={styles.certificateWorkloadSuffix}>horas</Text>
+                      <Text style={styles.certificateWorkloadSuffix}>h</Text>
                     </View>
                   </View>
                   <View>

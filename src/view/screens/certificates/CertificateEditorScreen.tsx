@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AppText as Text } from '@/components/ui/app-text';
+import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
 
 import {
   getCurrentUser,
@@ -32,7 +32,12 @@ import {
   CertificateScreenHeading,
 } from './CertificateUi';
 import { CertificatePreview } from './CertificatePreview';
-import { CertificateHoursPickerModal } from './CertificateHoursPickerModal';
+import {
+  WORKLOAD_INPUT_ERROR,
+  maskWorkloadInput,
+  minutesToWorkloadInput,
+  parseWorkloadInput,
+} from '@/src/lib/workload';
 
 const HOURS_GROUPS: { value: HoursGroup; label: string; shortLabel: string }[] = [
   { value: 'group_1', label: 'Formação social, humana e cultural', shortLabel: 'Grupo 1' },
@@ -48,7 +53,6 @@ export default function CertificateEditorScreen() {
   const [responsible, setResponsible] = useState<CurrentUser | null>(null);
   const [workload, setWorkload] = useState('');
   const [hoursGroup, setHoursGroup] = useState<HoursGroup | null>(null);
-  const [isHoursPickerVisible, setIsHoursPickerVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,7 +86,9 @@ export default function CertificateEditorScreen() {
         return;
       }
       setEvent(eventData);
-      setWorkload(eventData.workload_hours === null ? '' : String(eventData.workload_hours ?? ''));
+      setWorkload(
+        typeof eventData.workload_minutes === 'number' ? minutesToWorkloadInput(eventData.workload_minutes) : '',
+      );
       setHoursGroup(eventData.hours_group ?? null);
 
       // O nome do responsável é complementar. Se a consulta de perfil falhar,
@@ -118,9 +124,9 @@ export default function CertificateEditorScreen() {
 
   async function enableCertificate() {
     if (!event) return;
-    const hours = Number(workload);
-    if (!Number.isInteger(hours) || hours <= 0) {
-      setError('Informe uma carga horária inteira maior que zero.');
+    const workloadMinutes = parseWorkloadInput(workload);
+    if (workloadMinutes === null) {
+      setError(WORKLOAD_INPUT_ERROR);
       return;
     }
     if (!hoursGroup) {
@@ -135,7 +141,7 @@ export default function CertificateEditorScreen() {
     try {
       const updated = await updateEvent(event.id, {
         has_certificate: true,
-        workload_hours: hours,
+        workload_minutes: workloadMinutes,
         hours_group: hoursGroup,
       });
       setEvent(updated);
@@ -173,7 +179,7 @@ export default function CertificateEditorScreen() {
     try {
       const updated = await updateEvent(event.id, {
         has_certificate: false,
-        workload_hours: null,
+        workload_minutes: null,
         hours_group: null,
       });
       setEvent(updated);
@@ -239,7 +245,7 @@ export default function CertificateEditorScreen() {
                   <CertificatePreview
                     eventName={event.name}
                     eventDate={event.event_datetime}
-                    workloadHours={workload.trim() ? Number(workload) : null}
+                    workloadMinutes={parseWorkloadInput(workload)}
                     hoursGroup={hoursGroup}
                   />
                 </View>
@@ -251,10 +257,7 @@ export default function CertificateEditorScreen() {
                       Defina a carga horária e o grupo de atividades para habilitar o certificado.
                     </Text>
                     <Text style={styles.fieldLabel}>CARGA HORÁRIA</Text>
-                    <HoursPickerField
-                      value={workload}
-                      onPress={() => setIsHoursPickerVisible(true)}
-                    />
+                    <WorkloadField value={workload} onChangeText={(value) => setWorkload(maskWorkloadInput(value))} />
                     <Text style={styles.fieldLabel}>GRUPO DE ATIVIDADES COMPLEMENTARES</Text>
                     <View style={styles.groupOptions}>
                       {HOURS_GROUPS.map((group) => (
@@ -298,10 +301,7 @@ export default function CertificateEditorScreen() {
                         A alteração será salva nas configurações do evento. A prévia acima acompanha os dados informados.
                       </Text>
                       <Text style={styles.fieldLabel}>CARGA HORÁRIA</Text>
-                      <HoursPickerField
-                        value={workload}
-                        onPress={() => setIsHoursPickerVisible(true)}
-                      />
+                      <WorkloadField value={workload} onChangeText={(value) => setWorkload(maskWorkloadInput(value))} />
                       <Text style={styles.fieldLabel}>GRUPO DE ATIVIDADES COMPLEMENTARES</Text>
                       <View style={styles.groupOptions}>
                         {HOURS_GROUPS.map((group) => (
@@ -343,17 +343,6 @@ export default function CertificateEditorScreen() {
         )}
       </ScrollView>
 
-      <CertificateHoursPickerModal
-        visible={isHoursPickerVisible}
-        initialValue={workload.trim() ? Number(workload) : null}
-        onClose={() => setIsHoursPickerVisible(false)}
-        onConfirm={(hours) => {
-          setWorkload(String(hours));
-          setIsHoursPickerVisible(false);
-          setError(null);
-        }}
-      />
-
       <Modal
         animationType="fade"
         transparent
@@ -393,20 +382,22 @@ export default function CertificateEditorScreen() {
 }
 
 
-function HoursPickerField({ value, onPress }: { value: string; onPress: () => void }) {
+function WorkloadField({ value, onChangeText }: { value: string; onChangeText: (value: string) => void }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={value ? `Carga horária: ${value} horas` : 'Selecionar carga horária'}
-      onPress={onPress}
-      style={styles.inputShell}>
+    <View style={styles.inputShell}>
       <MaterialIcons name="schedule" size={iconSizes.md} color="#7B838C" />
-      <Text style={[styles.input, !value && styles.inputPlaceholder]}>
-        {value || 'Selecionar horas'}
-      </Text>
-      <Text style={styles.inputSuffix}>horas</Text>
-      <MaterialIcons name="unfold-more" size={iconSizes.lg} color="#7B838C" />
-    </Pressable>
+      <TextInput
+        accessibilityLabel="Carga horária no formato horas e minutos"
+        keyboardType="number-pad"
+        maxLength={5}
+        onChangeText={onChangeText}
+        placeholder="00:00"
+        placeholderTextColor="#9AA0A8"
+        style={styles.input}
+        value={value}
+      />
+      <Text style={styles.inputSuffix}>h</Text>
+    </View>
   );
 }
 
@@ -428,7 +419,6 @@ const styles = StyleSheet.create({
   inputShell: { alignItems: 'center', borderColor: '#E2E5E7', borderRadius: 10, borderWidth: 1, flexDirection: 'row', minHeight: 50, paddingHorizontal: 13 },
   input: { color: '#343A40', flex: 1, fontSize: 14, fontWeight: '700', marginLeft: 10 },
   inputSuffix: { color: '#7B838C', fontSize: 12 },
-  inputPlaceholder: { color: '#969DA5', fontWeight: '500' },
   groupOptions: { gap: 9, marginBottom: 17 },
   groupOption: { borderColor: '#E1E3E5', borderRadius: 10, borderWidth: 1, paddingHorizontal: 13, paddingVertical: 12 },
   groupOptionSelected: { backgroundColor: '#FFF8D6', borderColor: CERTIFICATE_COLORS.primary },

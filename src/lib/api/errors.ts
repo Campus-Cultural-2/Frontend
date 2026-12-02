@@ -86,6 +86,12 @@ export function getFriendlyApiMessage(
       return 'O limite de participantes não pode ser menor que o número de inscritos.';
     case 'invalid_event_period':
       return 'O encerramento precisa ser depois do início do evento.';
+    case 'certificate_not_available':
+      return details?.reason === 'not_ended'
+        ? 'Os certificados só podem ser lançados depois que o evento terminar.'
+        : 'Este evento não oferece certificado.';
+    case 'certificate_not_found':
+      return 'Certificado não encontrado.';
     case 'invalid_certificate_info':
       return 'Eventos com certificado precisam de carga horária e grupo de horas.';
     case 'invalid_image':

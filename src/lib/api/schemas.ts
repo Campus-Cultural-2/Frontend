@@ -34,7 +34,7 @@ export const campusEventSchema = z.object({
   // Campos opcionais disponíveis na branch de certificados do backend.
   // Permanecem opcionais para manter compatibilidade com a API atualmente publicada.
   has_certificate: z.boolean().optional(),
-  workload_hours: z.number().nullable().optional(),
+  workload_minutes: z.number().nullable().optional(),
   hours_group: hoursGroupSchema.nullable().optional(),
   max_participants: z.number().nullable().optional(),
   subscribers_count: z.number().int().nonnegative().optional(),
@@ -71,6 +71,34 @@ export const participantSchema = z.object({
   user_id: z.number(),
 });
 
+export const certificateSchema = z.object({
+  event: z.object({
+    event_datetime: z.string(),
+    event_end_datetime: z.string(),
+    event_location: z.string(),
+    id: z.number(),
+    name: z.string(),
+  }),
+  hours_group: hoursGroupSchema,
+  id: z.number(),
+  issued_at: z.string(),
+  issued_by: z.string(),
+  student: z.object({
+    id: z.number(),
+    last_name: z.string(),
+    name: z.string(),
+    ra: z.string().nullable(),
+  }),
+  validation_code: z.string(),
+  workload_minutes: z.number(),
+});
+
+export const certificateIssueResultSchema = z.object({
+  already_issued: z.number(),
+  issued: z.number(),
+  not_eligible: z.number(),
+});
+
 export const eventCodeSchema = z.object({
   code: z.string(),
 });
@@ -100,6 +128,10 @@ export type CampusEvent = z.infer<typeof campusEventSchema>;
 
 export type AttendanceMode = z.infer<typeof attendanceModeSchema>;
 
+export type Certificate = z.infer<typeof certificateSchema>;
+
+export type CertificateIssueResult = z.infer<typeof certificateIssueResultSchema>;
+
 export type Participant = z.infer<typeof participantSchema>;
 
 export type SubscriptionOut = z.infer<typeof subscriptionOutSchema>;
@@ -122,7 +154,7 @@ export type EventCreateIn = {
   description: string;
   attendance_mode?: AttendanceMode;
   has_certificate?: boolean;
-  workload_hours?: number | null;
+  workload_minutes?: number | null;
   hours_group?: HoursGroup | null;
   max_participants?: number | null;
 };

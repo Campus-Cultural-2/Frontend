@@ -27,6 +27,12 @@ import { createEvent, getValidAuthSession, isAuthSessionError } from '@/src/lib/
 import type { AttendanceMode, HoursGroup } from '@/src/lib/api/schemas';
 import { clearAuthToken } from '@/src/lib/auth/token';
 import {
+  WORKLOAD_INPUT_ERROR,
+  formatWorkload,
+  maskWorkloadInput,
+  parseWorkloadInput,
+} from '@/src/lib/workload';
+import {
   CAMPUS_TIME_ZONE,
   formatCampusDateOnly,
   formatCampusDateTimeLabel,
@@ -70,7 +76,7 @@ const INITIAL_FORM: EventWizardForm = {
   attendanceMode: 'none',
   place: '',
   description: '',
-  workload: '20',
+  workload: '20:00',
   hoursGroup: 'group_1',
   capacity: '',
   issueCertificate: true,
@@ -251,10 +257,10 @@ export default function EventCreationWizard() {
 
   function validateCertificateDetails() {
     const nextErrors: Partial<Record<keyof EventWizardForm, string>> = {};
-    const workload = Number(form.workload);
+    const workloadMinutes = parseWorkloadInput(form.workload);
     const capacity = Number(form.capacity.trim());
-    if (form.issueCertificate && (!Number.isFinite(workload) || workload <= 0)) {
-      nextErrors.workload = 'Informe uma carga horária válida.';
+    if (form.issueCertificate && workloadMinutes === null) {
+      nextErrors.workload = WORKLOAD_INPUT_ERROR;
     }
     if (!form.capacity.trim() || !Number.isInteger(capacity) || capacity <= 0) {
       nextErrors.capacity = 'Informe uma capacidade válida.';
@@ -280,7 +286,7 @@ export default function EventCreationWizard() {
         description: form.description.trim(),
         image: null,
         has_certificate: form.issueCertificate,
-        workload_hours: form.issueCertificate ? Number(form.workload) : null,
+        workload_minutes: form.issueCertificate ? parseWorkloadInput(form.workload) : null,
         hours_group: form.issueCertificate ? form.hoursGroup : null,
         max_participants: Number(form.capacity.trim()),
       });
@@ -512,11 +518,13 @@ export default function EventCreationWizard() {
                         label="Carga horária"
                         required
                         value={form.workload}
-                        onChangeText={(value) => updateField('workload', value.replace(/[^0-9]/g, ''))}
+                        onChangeText={(value) => updateField('workload', maskWorkloadInput(value))}
                         error={errors.workload}
                         icon="schedule"
-                        suffix="horas"
-                        keyboardType="numeric"
+                        suffix="h"
+                        keyboardType="number-pad"
+                        placeholder="00:00"
+                        maxLength={5}
                       />
                     </View>
                     <View style={styles.flexField}>
@@ -587,7 +595,7 @@ export default function EventCreationWizard() {
                         </Text>
                       </View>
                     </View>
-                    <ReviewLine icon="schedule" label="CARGA HORÁRIA" value={form.issueCertificate ? `${form.workload} horas` : 'Não se aplica'} />
+                    <ReviewLine icon="schedule" label="CARGA HORÁRIA" value={form.issueCertificate ? formatWorkload(parseWorkloadInput(form.workload) ?? 0) : 'Não se aplica'} />
                     <ReviewLine icon="layers" label="GRUPO DE ATIVIDADES" value={form.issueCertificate ? getHoursGroupLabel(form.hoursGroup) : 'Não se aplica'} />
                     <ReviewLine icon="people-outline" label="CAPACIDADE" value={`${form.capacity} pessoas`} />
                   </View>
@@ -753,6 +761,7 @@ function WizardInput({
   icon,
   suffix,
   keyboardType,
+  maxLength,
   onPress,
 }: {
   label: string;
@@ -764,7 +773,8 @@ function WizardInput({
   showErrorMessage?: boolean;
   icon?: keyof typeof MaterialIcons.glyphMap;
   suffix?: string;
-  keyboardType?: 'default' | 'numeric';
+  keyboardType?: 'default' | 'numeric' | 'number-pad';
+  maxLength?: number;
   onPress?: () => void;
 }) {
   const valueContent = onPress ? (
@@ -777,6 +787,7 @@ function WizardInput({
     <View style={styles.inputValueContainer}>
       <TextInput
         keyboardType={keyboardType ?? 'default'}
+        maxLength={maxLength}
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor="#A4A9B0"

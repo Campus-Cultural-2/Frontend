@@ -14,6 +14,7 @@ import { AppText as Text } from '@/components/ui/app-text';
 import { appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
 import { getEvent, getValidAuthSession, isAuthSessionError } from '@/src/lib/api/campus';
 import type { CampusEvent } from '@/src/lib/api/schemas';
+import { formatWorkload } from '@/src/lib/workload';
 import { clearAuthToken } from '@/src/lib/auth/token';
 import {
   CERTIFICATE_COLORS,
@@ -102,7 +103,7 @@ export default function CertificateResultScreen() {
               <Text style={styles.eventName}>{event.name}</Text>
               <View style={styles.eventMetadata}>
                 <Text style={styles.metadataText}>
-                  {typeof event.workload_hours === 'number' ? `${event.workload_hours} ${event.workload_hours === 1 ? 'hora' : 'horas'}` : 'Carga horária não definida'}
+                  {typeof event.workload_minutes === 'number' ? formatWorkload(event.workload_minutes) : 'Carga horária não definida'}
                 </Text>
                 <View style={styles.metadataDivider} />
                 <Text style={styles.metadataText}>{formatHoursGroup(event.hours_group)}</Text>
