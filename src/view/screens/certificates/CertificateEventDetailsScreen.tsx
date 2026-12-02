@@ -14,6 +14,7 @@ import { appLayoutStyles, appSurfaceStyles } from '@/components/ui/app-ui';
 import { colors, iconSizes } from '@/src/view/theme/tokens';
 import { getEvent, getValidAuthSession, isAuthSessionError, listSubscribedEvents } from '@/src/lib/api/campus';
 import type { CampusEvent } from '@/src/lib/api/schemas';
+import { formatWorkload } from '@/src/lib/workload';
 import { clearAuthToken } from '@/src/lib/auth/token';
 import {
   CERTIFICATE_COLORS,
@@ -106,8 +107,8 @@ export default function CertificateEventDetailsScreen() {
 
             <View style={styles.detailsCard}>
               <DetailRow icon="schedule" label="Data e horário" value={`${formatDate(event.event_datetime)} · ${formatTime(event.event_datetime)}`} />
-              {typeof event.workload_hours === 'number' ? (
-                <DetailRow icon="timer" label="Carga horária" value={`${event.workload_hours} horas`} />
+              {typeof event.workload_minutes === 'number' ? (
+                <DetailRow icon="timer" label="Carga horária" value={formatWorkload(event.workload_minutes)} />
               ) : null}
               <DetailRow icon="place" label="Local" value={event.event_location} />
             </View>

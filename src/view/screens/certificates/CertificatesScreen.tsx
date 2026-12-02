@@ -19,11 +19,13 @@ import {
   isAuthSessionError,
   isPermissionDeniedError,
   listEvents,
+  listMyCertificates,
   listParticipants,
   listSubscribedEvents,
 } from '@/src/lib/api/campus';
-import type { CampusEvent, Participant, UserRole } from '@/src/lib/api/schemas';
+import type { CampusEvent, Certificate, Participant, UserRole } from '@/src/lib/api/schemas';
 import { clearAuthToken } from '@/src/lib/auth/token';
+import { formatWorkload } from '@/src/lib/workload';
 import {
   CERTIFICATE_COLORS,
   CertificateInfoBanner,
@@ -40,6 +42,7 @@ export default function CertificatesScreen() {
   const [role, setRole] = useState<UserRole | null>(null);
   const [currentUserId, setCurrentUserId] = useState<number | null>(null);
   const [events, setEvents] = useState<CampusEvent[]>([]);
+  const [myCertificates, setMyCertificates] = useState<Certificate[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +61,11 @@ export default function CertificatesScreen() {
       setCurrentUserId(Number.isFinite(authenticatedUserId) ? authenticatedUserId : null);
 
       if (session.payload.role === 'student') {
-        const subscribedEvents = await listSubscribedEvents();
+        const [subscribedEvents, certificates] = await Promise.all([
+          listSubscribedEvents(),
+          listMyCertificates(),
+        ]);
+        setMyCertificates(certificates);
         // Mostra os eventos em que o aluno está inscrito e que oferecem certificado.
         const certificateEvents = subscribedEvents
           .filter((event) => event.has_certificate !== false)
@@ -106,6 +113,11 @@ export default function CertificatesScreen() {
     }, [loadScreen]),
   );
 
+  const issuedEventIds = useMemo(
+    () => new Set(myCertificates.map((certificate) => certificate.event.id)),
+    [myCertificates],
+  );
+
   const filteredStudentEvents = useMemo(() => {
     const normalizedSearch = studentSearch.trim().toLocaleLowerCase('pt-BR');
 
@@ -114,11 +126,14 @@ export default function CertificatesScreen() {
         normalizedSearch.length === 0 ||
         event.name.toLocaleLowerCase('pt-BR').includes(normalizedSearch);
 
-      // A emissão ainda não está disponível; nenhum evento deve aparecer como certificado publicado.
-      const matchesFilter = studentFilter !== 'available';
+      const issued = issuedEventIds.has(event.id);
+      const matchesFilter =
+        studentFilter === 'all' ||
+        (studentFilter === 'available' && issued) ||
+        (studentFilter === 'pending' && !issued);
       return matchesSearch && matchesFilter;
     });
-  }, [events, studentFilter, studentSearch]);
+  }, [events, issuedEventIds, studentFilter, studentSearch]);
 
   if (isLoading && role === null) {
     return (
@@ -163,33 +178,32 @@ export default function CertificatesScreen() {
 
           {error ? <ErrorNotice message={error} onRetry={() => void loadScreen()} /> : null}
 
-          {studentFilter === 'available' ? (
-            <EmptyState
-              icon="hourglass-empty"
-              title="Nenhum certificado publicado"
-              message="Quando um certificado for emitido e publicado, ele ficará disponível para visualização e download nesta área."
-            />
+          {filteredStudentEvents.length === 0 && !isLoading ? (
+            studentFilter === 'available' ? (
+              <EmptyState
+                icon="hourglass-empty"
+                title="Nenhum certificado disponível"
+                message="Quando o professor lançar o certificado de um evento em que você participou, ele aparecerá aqui."
+              />
+            ) : (
+              <EmptyState
+                icon="card-membership"
+                title={studentFilter === 'pending' ? 'Nenhum certificado pendente' : 'Nenhum certificado'}
+                message="Os eventos em que você se inscreveu e que oferecem certificado aparecerão aqui."
+              />
+            )
           ) : null}
 
-          {studentFilter !== 'available' && filteredStudentEvents.length === 0 && !isLoading ? (
-            <EmptyState
-              icon="card-membership"
-              title="Nenhum certificado pendente"
-              message="Os eventos em que você se inscreveu e que oferecem certificado aparecerão aqui."
+          {filteredStudentEvents.map((event) => (
+            <StudentCertificateCard
+              key={event.id}
+              event={event}
+              issued={issuedEventIds.has(event.id)}
+              onPress={() =>
+                router.push({ pathname: '/certificado-detalhe', params: { eventId: String(event.id) } } as never)
+              }
             />
-          ) : null}
-
-          {studentFilter !== 'available'
-            ? filteredStudentEvents.map((event) => (
-                <StudentCertificateCard
-                  key={event.id}
-                  event={event}
-                  onPress={() =>
-                    router.push({ pathname: '/certificado-detalhe', params: { eventId: String(event.id) } } as never)
-                  }
-                />
-              ))
-            : null}
+          ))}
         </ScrollView>
       </SafeAreaView>
     );
@@ -360,8 +374,8 @@ function TeacherEventCard({
         <View style={styles.eventMetadata}>
           <MetaItem icon="schedule" label={formatTime(event.event_datetime)} />
           <MetaItem icon="groups" label={`${participantCount ?? '—'} inscritos`} />
-          {typeof event.workload_hours === 'number' ? (
-            <MetaItem icon="timer" label={`${event.workload_hours} horas`} />
+          {typeof event.workload_minutes === 'number' ? (
+            <MetaItem icon="timer" label={formatWorkload(event.workload_minutes)} />
           ) : null}
         </View>
         {progress !== null ? (
@@ -387,7 +401,7 @@ function TeacherEventCard({
           <CertificatePreview
             eventName={event.name}
             eventDate={event.event_datetime}
-            workloadHours={event.workload_hours}
+            workloadMinutes={event.workload_minutes}
             hoursGroup={event.hours_group}
             onEdit={canEditCertificate ? onConfigure : undefined}
           />
@@ -472,7 +486,15 @@ function ParticipantPreview({ participant }: { participant: Participant }) {
   );
 }
 
-function StudentCertificateCard({ event, onPress }: { event: CampusEvent; onPress: () => void }) {
+function StudentCertificateCard({
+  event,
+  issued,
+  onPress,
+}: {
+  event: CampusEvent;
+  issued: boolean;
+  onPress: () => void;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -482,17 +504,17 @@ function StudentCertificateCard({ event, onPress }: { event: CampusEvent; onPres
         <View style={styles.studentCardIcon}>
           <MaterialIcons name="workspace-premium" size={iconSizes.md} color={colors.text.primary} />
         </View>
-        <CertificateStatusPill label="Pendente" tone="warning" />
+        <CertificateStatusPill label={issued ? 'Disponível' : 'Pendente'} tone={issued ? 'success' : 'warning'} />
       </View>
       <Text style={styles.studentEventName}>{event.name}</Text>
       <View style={styles.studentMetadata}>
-        <Text style={styles.studentMetadataText}>{typeof event.workload_hours === 'number' ? `${event.workload_hours} horas` : 'Carga horária a confirmar'}</Text>
+        <Text style={styles.studentMetadataText}>{typeof event.workload_minutes === 'number' ? formatWorkload(event.workload_minutes) : 'Carga horária a confirmar'}</Text>
         <Text style={styles.studentMetadataText}>{formatHoursGroup(event.hours_group)}</Text>
       </View>
       <View style={styles.studentCardFooter}>
         <Text style={styles.studentDate}>{formatEventDate(event.event_datetime)}</Text>
         <View style={styles.studentCardLinkRow}>
-          <Text style={styles.studentCardLink}>Ver detalhes</Text>
+          <Text style={styles.studentCardLink}>{issued ? 'Ver certificado' : 'Ver detalhes'}</Text>
           <MaterialIcons name="arrow-forward" size={iconSizes.sm} color={colors.text.primary} />
         </View>
       </View>

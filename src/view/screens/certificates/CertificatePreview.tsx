@@ -1,6 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { iconSizes } from '@/src/view/theme/tokens';
 import type { HoursGroup } from '@/src/lib/api/schemas';
+import { formatWorkload } from '@/src/lib/workload';
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 
 import { AppText as Text } from '@/components/ui/app-text';
@@ -8,10 +9,12 @@ import { AppText as Text } from '@/components/ui/app-text';
 type CertificatePreviewProps = {
   eventName: string;
   participantName?: string;
-  workloadHours?: number | null;
+  workloadMinutes?: number | null;
   hoursGroup?: HoursGroup | null;
   eventDate?: string | null;
   isDraft?: boolean;
+  // Código público para conferir a autenticidade; só existe em certificados emitidos.
+  validationCode?: string | null;
   onEdit?: () => void;
 };
 
@@ -20,10 +23,11 @@ const TEXTURE_LINES = ['12%', '24%', '36%', '48%', '60%', '72%', '84%'] as const
 export function CertificatePreview({
   eventName,
   participantName = 'NOME DO PARTICIPANTE',
-  workloadHours,
+  workloadMinutes,
   hoursGroup,
   eventDate,
   isDraft = true,
+  validationCode,
   onEdit,
 }: CertificatePreviewProps) {
   const { width: viewportWidth } = useWindowDimensions();
@@ -66,7 +70,7 @@ export function CertificatePreview({
               {eventName}
             </Text>
             <Text style={[styles.workloadText, { fontSize: 7.6 * scale }]} numberOfLines={1}>
-              {typeof workloadHours === 'number' ? `${workloadHours} horas` : 'Carga horária a definir'}
+              {typeof workloadMinutes === 'number' ? formatWorkload(workloadMinutes) : 'Carga horária a definir'}
               {hoursGroup ? ` · ${formatHoursGroup(hoursGroup)}` : ''}
             </Text>
             {eventDate ? <Text style={[styles.eventDate, { fontSize: 7.2 * scale }]}>Realizado em {formatDate(eventDate)}</Text> : null}
@@ -76,6 +80,7 @@ export function CertificatePreview({
             <View style={styles.signatureLine} />
             <Text style={[styles.signatureLabel, { fontSize: 7.5 * scale }]}>Coordenação UTFPR</Text>
             {isDraft ? <Text style={[styles.draftLabel, { fontSize: 6.2 * scale, letterSpacing: 0.8 * scale }]}>PRÉ-VISUALIZAÇÃO · DOCUMENTO NÃO EMITIDO</Text> : null}
+            {validationCode ? <Text style={[styles.validationLabel, { fontSize: 6 * scale }]} numberOfLines={1} adjustsFontSizeToFit>Código de validação: {validationCode}</Text> : null}
           </View>
         </View>
       </View>
@@ -326,6 +331,12 @@ const styles = StyleSheet.create({
     fontSize: 6.2,
     fontWeight: '800',
     letterSpacing: 0.8,
+    marginTop: 3,
+  },
+  validationLabel: {
+    color: '#755A25',
+    fontSize: 6,
+    fontWeight: '700',
     marginTop: 3,
   },
   editButton: {

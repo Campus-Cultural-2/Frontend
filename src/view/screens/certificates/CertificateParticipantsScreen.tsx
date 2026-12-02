@@ -19,9 +19,10 @@ import {
   getValidAuthSession,
   isAuthSessionError,
   isPermissionDeniedError,
+  issueEventCertificates,
   listParticipants,
 } from '@/src/lib/api/campus';
-import type { CampusEvent, Participant } from '@/src/lib/api/schemas';
+import type { CampusEvent, CertificateIssueResult, Participant } from '@/src/lib/api/schemas';
 import { clearAuthToken } from '@/src/lib/auth/token';
 import {
   CERTIFICATE_COLORS,
@@ -48,6 +49,11 @@ export default function CertificateParticipantsScreen() {
   const [hasLoadedParticipants, setHasLoadedParticipants] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [canEditCertificate, setCanEditCertificate] = useState(false);
+  // O dono do evento e os administradores podem lançar os certificados.
+  const [canIssueCertificates, setCanIssueCertificates] = useState(false);
+  const [isIssuing, setIsIssuing] = useState(false);
+  const [issueResult, setIssueResult] = useState<CertificateIssueResult | null>(null);
+  const [issueError, setIssueError] = useState<string | null>(null);
   const [eventError, setEventError] = useState<string | null>(null);
   const [participantsError, setParticipantsError] = useState<string | null>(null);
 
@@ -99,6 +105,7 @@ export default function CertificateParticipantsScreen() {
     else setIsLoadingEvent(true);
     setEventError(null);
     setCanEditCertificate(false);
+    setCanIssueCertificates(false);
 
     try {
       const session = await getValidAuthSession();
@@ -116,6 +123,7 @@ export default function CertificateParticipantsScreen() {
       const currentUserId = Number(session.payload.sub);
       const isEventOwner = Number.isSafeInteger(currentUserId) && eventData.user_id === currentUserId;
       setCanEditCertificate(isEventOwner);
+      setCanIssueCertificates(isEventOwner || session.payload.role === 'admin');
 
       // Evita iniciar uma consulta que a API recusará para professores de outros eventos.
       if (session.payload.role === 'professor' && !isEventOwner) {
@@ -170,6 +178,30 @@ export default function CertificateParticipantsScreen() {
       return matchesSearch && matchesFilter;
     });
   }, [filter, participants, search]);
+
+  const handleIssueCertificates = useCallback(async () => {
+    if (!eventId) return;
+
+    setIsIssuing(true);
+    setIssueError(null);
+    setIssueResult(null);
+    try {
+      setIssueResult(await issueEventCertificates(eventId));
+    } catch (issueFailure) {
+      if (isAuthSessionError(issueFailure)) {
+        await clearAuthToken();
+        router.replace('/login' as never);
+        return;
+      }
+      setIssueError(
+        issueFailure instanceof Error
+          ? issueFailure.message
+          : 'Não foi possível lançar os certificados. Tente novamente.',
+      );
+    } finally {
+      setIsIssuing(false);
+    }
+  }, [eventId, router]);
 
   const presentCount = participants.filter((participant) => participant.attended).length;
   const attendanceMode = event?.attendance_mode ?? 'none';
@@ -301,6 +333,34 @@ export default function CertificateParticipantsScreen() {
                   </View>
                 ) : null}
 
+                {canIssueCertificates && event.has_certificate === true && hasLoadedParticipants ? (
+                  <View style={styles.issueBlock}>
+                    {issueResult ? (
+                      <CertificateInfoBanner
+                        title={issueResult.issued > 0 ? 'Certificados lançados' : 'Nenhum certificado novo'}
+                        message={describeIssueResult(issueResult)}
+                        tone={issueResult.issued > 0 ? 'success' : 'info'}
+                      />
+                    ) : null}
+                    {issueError ? (
+                      <CertificateInfoBanner title="Não foi possível lançar" message={issueError} tone="warning" />
+                    ) : null}
+                    <Text style={styles.issueHint}>
+                      Só recebem o certificado os inscritos com presença confirmada, depois que o evento terminar. Você
+                      pode lançar de novo para incluir quem confirmar a presença depois.
+                    </Text>
+                    <AppButton
+                      label={isIssuing ? 'Lançando...' : 'Lançar certificados'}
+                      variant="primary"
+                      size="md"
+                      fullWidth
+                      disabled={isIssuing}
+                      icon={<MaterialIcons name="workspace-premium" size={iconSizes.md} color={colors.text.primary} />}
+                      onPress={() => void handleIssueCertificates()}
+                    />
+                  </View>
+                ) : null}
+
                 {canEditCertificate ? (
                   <AppButton
                     label={event.has_certificate === true ? 'Configurar certificado' : 'Habilitar certificado'}
@@ -371,6 +431,19 @@ function ParticipantCard({
   );
 }
 
+function describeIssueResult(result: CertificateIssueResult) {
+  const parts = [
+    `${result.issued} ${result.issued === 1 ? 'certificado emitido' : 'certificados emitidos'}`,
+  ];
+  if (result.already_issued > 0) {
+    parts.push(`${result.already_issued} já ${result.already_issued === 1 ? 'tinha' : 'tinham'} o certificado`);
+  }
+  if (result.not_eligible > 0) {
+    parts.push(`${result.not_eligible} sem presença confirmada`);
+  }
+  return `${parts.join(' · ')}.`;
+}
+
 function getAttendanceModeDescription(mode: CampusEvent['attendance_mode']) {
   if (mode === 'professor') {
     return 'Presença registrada pelo professor durante o evento.';
@@ -412,6 +485,8 @@ const styles = StyleSheet.create({
   presenceDetail: { color: '#707982', fontSize: 11, lineHeight: 16 },
   attendanceHint: { alignItems: 'flex-start', flexDirection: 'row', gap: 7, marginBottom: 14, marginTop: 2, paddingHorizontal: 3 },
   attendanceHintText: { color: colors.text.muted, flex: 1, fontSize: 11, lineHeight: 16 },
+  issueBlock: { gap: 10, marginBottom: 12 },
+  issueHint: { color: colors.text.muted, fontSize: 11, lineHeight: 16 },
   emptyCard: { ...appSurfaceStyles.card, marginTop: 8 },
   retryLink: { alignSelf: 'center', marginTop: 8 },
   retryText: { color: '#6C5600', fontSize: 11, fontWeight: '800' },
